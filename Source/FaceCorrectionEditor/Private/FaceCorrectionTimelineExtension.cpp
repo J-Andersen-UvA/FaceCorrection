@@ -2202,7 +2202,7 @@ void FFaceCorrectionTimelineExtension::reviewWord(const int32 wordIndex)
     items.Reserve(word.visemes.Num());
     for (const FFaceCorrectionVisemeBlock& viseme : word.visemes)
     {
-        items.Add({viseme.sourcePhoneme, viseme.visemeId});
+        items.Add({viseme.sourcePhoneme, viseme.visemeId, viseme.blockId});
     }
     openReview(word.text, word.phonemeText, MoveTemp(items), word.startFrame, wordIndex);
 }
@@ -2215,8 +2215,9 @@ void FFaceCorrectionTimelineExtension::openRulesForBlock(
     {
         return;
     }
-    UFaceCorrectionRuleSet* ruleSet = config->mouthingRuleSet.LoadSynchronous();
-    if (ruleSet == nullptr)
+    const TSharedRef<TStrongObjectPtr<UFaceCorrectionRuleSet>> ruleSet =
+        MakeShared<TStrongObjectPtr<UFaceCorrectionRuleSet>>(config->mouthingRuleSet.LoadSynchronous());
+    if (!ruleSet->IsValid())
     {
         FMessageDialog::Open(
             EAppMsgType::Ok,
@@ -2278,7 +2279,7 @@ void FFaceCorrectionTimelineExtension::openRulesForBlock(
         {
             const FGuid ruleId = (*appliedRuleIds)[index];
             const FFaceCorrectionRuleDefinition* definition =
-                ruleSet->rules.FindByPredicate(
+                ruleSet->Get()->rules.FindByPredicate(
                     [ruleId](const FFaceCorrectionRuleDefinition& rule)
                     {
                         return rule.ruleId == ruleId;
@@ -2337,6 +2338,7 @@ void FFaceCorrectionTimelineExtension::openRulesForBlock(
                                     if (TArray<FGuid>* ids = owner->findAppliedRuleIds(wordId, visemeId))
                                     {
                                         ids->Swap(index, index - 1);
+                                        owner->wordsChanged();
                                         if (const TSharedPtr<TFunction<void()>> rebuild =
                                             weakRebuildRows.Pin())
                                         {
@@ -2361,6 +2363,7 @@ void FFaceCorrectionTimelineExtension::openRulesForBlock(
                                     if (TArray<FGuid>* ids = owner->findAppliedRuleIds(wordId, visemeId))
                                     {
                                         ids->Swap(index, index + 1);
+                                        owner->wordsChanged();
                                         if (const TSharedPtr<TFunction<void()>> rebuild =
                                             weakRebuildRows.Pin())
                                         {
@@ -2385,6 +2388,7 @@ void FFaceCorrectionTimelineExtension::openRulesForBlock(
                                     if (TArray<FGuid>* ids = owner->findAppliedRuleIds(wordId, visemeId))
                                     {
                                         ids->RemoveSingle(ruleId);
+                                        owner->wordsChanged();
                                         if (const TSharedPtr<TFunction<void()>> rebuild =
                                             weakRebuildRows.Pin())
                                         {
@@ -2432,7 +2436,7 @@ void FFaceCorrectionTimelineExtension::openRulesForBlock(
                             .SupportsMaximize(false)
                             .SupportsMinimize(false);
                         const TWeakPtr<SWindow> weakPicker = picker;
-                        for (const FFaceCorrectionRuleDefinition& rule : ruleSet->rules)
+                        for (const FFaceCorrectionRuleDefinition& rule : ruleSet->Get()->rules)
                         {
                             const FGuid ruleId = rule.ruleId;
                             const bool alreadyApplied = [&weak, wordId, visemeId, ruleId]()
@@ -2463,6 +2467,7 @@ void FFaceCorrectionTimelineExtension::openRulesForBlock(
                                             if (TArray<FGuid>* ids = owner->findAppliedRuleIds(wordId, visemeId))
                                             {
                                                 ids->AddUnique(ruleId);
+                                                owner->wordsChanged();
                                                 (*rebuildRows)();
                                             }
                                         }
@@ -2507,7 +2512,7 @@ void FFaceCorrectionTimelineExtension::openRulesForBlock(
         [
             SNew(STextBlock)
             .Text(FText::FromString(
-                TEXT("These are the ordered rules assigned to this block. Rule execution is not connected yet, so assigning a rule does not change the animation.")))
+                TEXT("Animation variant rules take effect in the preview when their conditions match. Assign a rule to the word to check all its visemes, or to one viseme to check only that block.")))
             .ColorAndOpacity(FSlateColor::UseSubduedForeground())
             .AutoWrapText(true)
         ]
@@ -2814,7 +2819,7 @@ void FFaceCorrectionTimelineExtension::commitReview(
     word.blendEndFrame = FMath::Min(
         context.lastFrame,
         word.endFrame + blendOutFrames);
-    word.visemes.Reset();
+    const TArray<FFaceCorrectionVisemeBlock> previousVisemes = MoveTemp(word.visemes);
 
     int32 accumulatedDuration = 0;
     int32 childStart = startFrame;
@@ -2833,7 +2838,15 @@ void FFaceCorrectionTimelineExtension::commitReview(
                 childEndExclusive, childStart + 1, word.endFrame + 1 - remainingVisemes);
         }
 
-        FFaceCorrectionVisemeBlock viseme;
+        const FFaceCorrectionVisemeBlock* previous = items[index].blockId.IsValid()
+            ? previousVisemes.FindByPredicate([&item = items[index]](const FFaceCorrectionVisemeBlock& block)
+                {
+                    return block.blockId == item.blockId;
+                })
+            : nullptr;
+        FFaceCorrectionVisemeBlock viseme = previous != nullptr
+            ? *previous
+            : FFaceCorrectionVisemeBlock();
         viseme.sourcePhoneme = items[index].phoneme;
         viseme.visemeId = items[index].visemeId;
         viseme.startFrame = FMath::Clamp(childStart, word.startFrame, word.endFrame);

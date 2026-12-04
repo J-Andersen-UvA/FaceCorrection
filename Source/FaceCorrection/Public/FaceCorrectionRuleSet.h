@@ -36,7 +36,8 @@ enum class EFaceCorrectionRuleActionType : uint8
     ScaleDuration,
     ScaleWeight,
     AddArticulation,
-    AddProceduralMotion
+    AddProceduralMotion,
+    AssignAnimationVariant
 };
 
 USTRUCT(BlueprintType)
@@ -66,6 +67,10 @@ struct FACECORRECTION_API FFaceCorrectionRuleAction
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rule")
     TArray<FString> outputValues;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rule",
+        meta = (EditCondition = "actionType == EFaceCorrectionRuleActionType::AssignAnimationVariant", EditConditionHides))
+    FName animationVariant;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rule")
     float amount = 1.0f;

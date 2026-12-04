@@ -14,6 +14,7 @@ struct FFaceCorrectionReviewItem
 {
     FString phoneme;
     FName visemeId;
+    FGuid blockId;
 };
 
 class FFaceCorrectionTimelineExtension final

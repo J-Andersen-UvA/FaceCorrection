@@ -7,21 +7,28 @@
 #include "Animation/AnimSequence.h"
 #include "Animation/Skeleton.h"
 #include "FaceCorrectionConfig.h"
+#include "FaceCorrectionRuleSet.h"
 #include "FaceCorrectionTypes.h"
 
 namespace
 {
 using FPoseValues = TMap<FName, float>;
 
+struct FVisemePose
+{
+    FPoseValues curves;
+    FTransform jaw = FTransform::Identity;
+};
+
 struct FVisemeBlend
 {
-    FName previousId;
-    FName nextId;
+    int32 previousPose = INDEX_NONE;
+    int32 nextPose = INDEX_NONE;
     float alpha = 0.0f;
 
     bool isValid() const
     {
-        return !previousId.IsNone() || !nextId.IsNone();
+        return previousPose != INDEX_NONE;
     }
 };
 
@@ -39,36 +46,134 @@ float originalValue(const FFloatCurve* curve, const double time)
     return curve != nullptr ? curve->Evaluate(static_cast<float>(time)) : 0.0f;
 }
 
-float poseValue(
-    const TMap<FName, FPoseValues>& poses,
-    const FName visemeId,
-    const FName curveName)
+bool matchesVariantCondition(
+    const FFaceCorrectionRuleCondition& condition,
+    const FFaceCorrectionWordBlock& word,
+    const int32 index)
 {
-    const FPoseValues* pose = poses.Find(visemeId);
-    const float* value = pose != nullptr ? pose->Find(curveName) : nullptr;
-    return value != nullptr ? *value : 0.0f;
+    const FFaceCorrectionVisemeBlock& block = word.visemes[index];
+    bool matches = false;
+    switch (condition.conditionType)
+    {
+    case EFaceCorrectionRuleConditionType::CurrentPhoneme:
+    case EFaceCorrectionRuleConditionType::PreviousPhoneme:
+    case EFaceCorrectionRuleConditionType::NextPhoneme:
+    {
+        int32 phonemeIndex = index;
+        if (condition.conditionType == EFaceCorrectionRuleConditionType::PreviousPhoneme)
+        {
+            --phonemeIndex;
+        }
+        else if (condition.conditionType == EFaceCorrectionRuleConditionType::NextPhoneme)
+        {
+            ++phonemeIndex;
+        }
+        if (word.visemes.IsValidIndex(phonemeIndex))
+        {
+            const FString phoneme = UFaceCorrectionConfig::normalizePhoneme(
+                word.visemes[phonemeIndex].sourcePhoneme);
+            matches = condition.matchValues.ContainsByPredicate([&phoneme](const FString& value)
+            {
+                return phoneme.Equals(value, ESearchCase::CaseSensitive);
+            });
+        }
+        break;
+    }
+    case EFaceCorrectionRuleConditionType::WordPosition:
+        matches = (index == 0 && condition.matchValues.Contains(TEXT("start"))) ||
+            (index == word.visemes.Num() - 1 && condition.matchValues.Contains(TEXT("end")));
+        break;
+    case EFaceCorrectionRuleConditionType::CurrentViseme:
+        matches = condition.matchValues.Contains(block.visemeId.ToString());
+        break;
+    case EFaceCorrectionRuleConditionType::Stress:
+    {
+        const FString phoneme = block.sourcePhoneme.TrimStartAndEnd();
+        const bool primary = phoneme.StartsWith(TEXT("\u02C8")) || phoneme.StartsWith(TEXT("'"));
+        const bool secondary = phoneme.StartsWith(TEXT("\u02CC"));
+        matches = condition.matchValues.Contains(
+            primary ? TEXT("primary") : secondary ? TEXT("secondary") : TEXT("unstressed"));
+        break;
+    }
+    case EFaceCorrectionRuleConditionType::VowelLength:
+    {
+        const bool longVowel = block.sourcePhoneme.EndsWith(TEXT("\u02D0")) ||
+            block.sourcePhoneme.EndsWith(TEXT(":"));
+        matches = condition.matchValues.Contains(longVowel ? TEXT("long") : TEXT("short"));
+        break;
+    }
+    default:
+        return false;
+    }
+    return matches != condition.invert;
 }
 
-FName findVisibleViseme(
+const TSoftObjectPtr<UAnimSequence>& selectVisemeAnimation(
+    const FFaceCorrectionVisemeDefinition& definition,
+    const UFaceCorrectionRuleSet* ruleSet,
     const FFaceCorrectionWordBlock& word,
-    int32 index,
-    const int32 step,
-    const FName nullVisemeId)
+    const int32 index)
 {
-    while (word.visemes.IsValidIndex(index))
+    const TSoftObjectPtr<UAnimSequence>* selected = &definition.animation;
+    if (ruleSet == nullptr || definition.alternativeAnimations.IsEmpty())
     {
-        if (!word.visemes[index].isNull(nullVisemeId))
+        return *selected;
+    }
+    for (const TArray<FGuid>* ruleIds : {&word.appliedRuleIds, &word.visemes[index].appliedRuleIds})
+    {
+        for (const FGuid& ruleId : *ruleIds)
         {
-            return word.visemes[index].visemeId;
+            const FFaceCorrectionRuleDefinition* rule = ruleSet->rules.FindByPredicate(
+                [&ruleId](const FFaceCorrectionRuleDefinition& candidate)
+                {
+                    return candidate.ruleId == ruleId;
+                });
+            if (rule == nullptr || !rule->enabled || rule->conditions.ContainsByPredicate(
+                    [&word, index](const FFaceCorrectionRuleCondition& condition)
+                    {
+                        return !matchesVariantCondition(condition, word, index);
+                    }))
+            {
+                continue;
+            }
+            for (const FFaceCorrectionRuleAction& action : rule->actions)
+            {
+                if (action.actionType != EFaceCorrectionRuleActionType::AssignAnimationVariant ||
+                    action.animationVariant.IsNone())
+                {
+                    continue;
+                }
+                const TSoftObjectPtr<UAnimSequence>* alternative =
+                    definition.alternativeAnimations.Find(action.animationVariant);
+                if (alternative != nullptr && !alternative->IsNull())
+                {
+                    selected = alternative;
+                }
+            }
+        }
+    }
+    return *selected;
+}
+
+int32 findVisiblePose(
+    const TArray<int32>& poseIndices,
+    int32 index,
+    const int32 step)
+{
+    while (poseIndices.IsValidIndex(index))
+    {
+        if (poseIndices[index] != INDEX_NONE)
+        {
+            return poseIndices[index];
         }
         index += step;
     }
-    return NAME_None;
+    return INDEX_NONE;
 }
 
 FVisemeBlend evaluateVisemeBlend(
     const FFaceCorrectionWordBlock& word,
-    const FName nullVisemeId,
+    const TArray<int32>& poseIndices,
     const double frame)
 {
     for (int32 index = 0; index < word.transitions.Num(); ++index)
@@ -77,16 +182,16 @@ FVisemeBlend evaluateVisemeBlend(
         if (frame >= transition.blendStartFrame && frame <= transition.blendEndFrame)
         {
             FVisemeBlend blend;
-            blend.previousId = findVisibleViseme(word, index, -1, nullVisemeId);
-            blend.nextId = findVisibleViseme(word, index + 1, 1, nullVisemeId);
+            blend.previousPose = findVisiblePose(poseIndices, index, -1);
+            blend.nextPose = findVisiblePose(poseIndices, index + 1, 1);
             blend.alpha = transition.evaluateAlpha(frame);
-            if (blend.previousId.IsNone())
+            if (blend.previousPose == INDEX_NONE)
             {
-                blend.previousId = blend.nextId;
+                blend.previousPose = blend.nextPose;
             }
-            if (blend.nextId.IsNone())
+            if (blend.nextPose == INDEX_NONE)
             {
-                blend.nextId = blend.previousId;
+                blend.nextPose = blend.previousPose;
             }
             return blend;
         }
@@ -101,24 +206,23 @@ FVisemeBlend evaluateVisemeBlend(
         }
     }
     FVisemeBlend blend;
-    blend.previousId = findVisibleViseme(word, blockIndex, -1, nullVisemeId);
-    blend.nextId = blend.previousId;
-    if (blend.previousId.IsNone())
+    blend.previousPose = findVisiblePose(poseIndices, blockIndex, -1);
+    if (blend.previousPose == INDEX_NONE)
     {
-        blend.previousId = findVisibleViseme(word, blockIndex, 1, nullVisemeId);
-        blend.nextId = blend.previousId;
+        blend.previousPose = findVisiblePose(poseIndices, blockIndex, 1);
     }
+    blend.nextPose = blend.previousPose;
     return blend;
 }
 
 float evaluateCurveTarget(
     const FVisemeBlend& blend,
-    const TMap<FName, FPoseValues>& poses,
+    const TArray<FVisemePose>& poses,
     const FName curveName)
 {
     return FMath::Lerp(
-        poseValue(poses, blend.previousId, curveName),
-        poseValue(poses, blend.nextId, curveName),
+        poses[blend.previousPose].curves.FindRef(curveName),
+        poses[blend.nextPose].curves.FindRef(curveName),
         blend.alpha);
 }
 
@@ -145,14 +249,11 @@ FTransform blendTransform(
 
 FTransform evaluateJawTarget(
     const FVisemeBlend& blend,
-    const TMap<FName, FTransform>& poses,
-    const FTransform& fallback)
+    const TArray<FVisemePose>& poses)
 {
-    const FTransform* previous = poses.Find(blend.previousId);
-    const FTransform* next = poses.Find(blend.nextId);
     return blendTransform(
-        previous != nullptr ? *previous : fallback,
-        next != nullptr ? *next : fallback,
+        poses[blend.previousPose].jaw,
+        poses[blend.nextPose].jaw,
         blend.alpha);
 }
 }
@@ -183,37 +284,61 @@ UAnimSequence* FFaceCorrectionPreviewBuilder::apply(
         return nullptr;
     }
 
-    TMap<FName, FPoseValues> curvePoses;
-    TMap<FName, FTransform> jawPoses;
+    const UFaceCorrectionRuleSet* ruleSet = config.mouthingRuleSet.LoadSynchronous();
+    TArray<FVisemePose> poses;
+    TMap<FSoftObjectPath, int32> poseByAnimation;
+    TArray<TArray<int32>> wordPoseIndices;
+    wordPoseIndices.Reserve(words.Num());
     for (const FFaceCorrectionWordBlock& word : words)
     {
-        for (const FFaceCorrectionVisemeBlock& block : word.visemes)
+        TArray<int32>& poseIndices = wordPoseIndices.AddDefaulted_GetRef();
+        poseIndices.Reserve(word.visemes.Num());
+        for (int32 index = 0; index < word.visemes.Num(); ++index)
         {
-            if (block.isNull(config.nullVisemeId) || curvePoses.Contains(block.visemeId))
+            const FFaceCorrectionVisemeBlock& block = word.visemes[index];
+            if (block.isNull(config.nullVisemeId))
             {
+                poseIndices.Add(INDEX_NONE);
                 continue;
             }
             const FFaceCorrectionVisemeDefinition* definition =
                 config.findViseme(block.visemeId);
-            UAnimSequence* animation = definition != nullptr
-                ? definition->animation.LoadSynchronous()
-                : nullptr;
-            if (animation == nullptr || animation->GetDataModel() == nullptr)
+            if (definition == nullptr)
             {
                 errorMessage = FString::Printf(
-                    TEXT("Viseme %s does not resolve to an Animation Sequence."),
+                    TEXT("Viseme %s is missing from the Mouth Correction config."),
                     *block.visemeId.ToString());
                 return nullptr;
             }
+            const TSoftObjectPtr<UAnimSequence>& animationRef =
+                selectVisemeAnimation(*definition, ruleSet, word, index);
+            const FSoftObjectPath animationPath = animationRef.ToSoftObjectPath();
+            if (const int32* existingPose = poseByAnimation.Find(animationPath))
+            {
+                poseIndices.Add(*existingPose);
+                continue;
+            }
+            UAnimSequence* animation = animationRef.LoadSynchronous();
+            if (animation == nullptr || animation->GetDataModel() == nullptr)
+            {
+                errorMessage = FString::Printf(
+                    TEXT("Viseme %s does not resolve to an Animation Sequence (%s)."),
+                    *block.visemeId.ToString(),
+                    *animationPath.ToString());
+                return nullptr;
+            }
 
-            FPoseValues& values = curvePoses.Add(block.visemeId);
+            const int32 poseIndex = poses.AddDefaulted();
+            poseByAnimation.Add(animationPath, poseIndex);
+            poseIndices.Add(poseIndex);
+            FVisemePose& visemePose = poses[poseIndex];
             for (const FName curveName : curveNames)
             {
                 const FAnimationCurveIdentifier curveId(
                     curveName,
                     ERawCurveTrackTypes::RCT_Float);
                 const FFloatCurve* curve = animation->GetDataModel()->FindFloatCurve(curveId);
-                values.Add(curveName, curve != nullptr ? curve->Evaluate(0.0f) : 0.0f);
+                visemePose.curves.Add(curveName, curve != nullptr ? curve->Evaluate(0.0f) : 0.0f);
             }
 
             if (applyJaw)
@@ -241,12 +366,10 @@ UAnimSequence* FFaceCorrectionPreviewBuilder::apply(
                         *block.visemeId.ToString());
                     return nullptr;
                 }
-                jawPoses.Add(
-                    block.visemeId,
-                    UAnimPoseExtensions::GetBonePose(
-                        pose,
-                        config.jawBone,
-                        EAnimPoseSpaces::Local));
+                visemePose.jaw = UAnimPoseExtensions::GetBonePose(
+                    pose,
+                    config.jawBone,
+                    EAnimPoseSpaces::Local);
             }
         }
     }
@@ -291,8 +414,9 @@ UAnimSequence* FFaceCorrectionPreviewBuilder::apply(
             ? original->FloatCurve.GetCopyOfKeys()
             : TArray<FRichCurveKey>();
 
-        for (const FFaceCorrectionWordBlock& word : words)
+        for (int32 wordIndex = 0; wordIndex < words.Num(); ++wordIndex)
         {
+            const FFaceCorrectionWordBlock& word = words[wordIndex];
             if (word.visemes.IsEmpty())
             {
                 continue;
@@ -308,7 +432,7 @@ UAnimSequence* FFaceCorrectionPreviewBuilder::apply(
             {
                 const FVisemeBlend blend = evaluateVisemeBlend(
                     word,
-                    config.nullVisemeId,
+                    wordPoseIndices[wordIndex],
                     frame);
                 if (!blend.isValid())
                 {
@@ -317,7 +441,7 @@ UAnimSequence* FFaceCorrectionPreviewBuilder::apply(
                 const float sourceValue = originalValue(original, frame / frameRate);
                 const float targetValue = evaluateCurveTarget(
                     blend,
-                    curvePoses,
+                    poses,
                     curveName);
                 FRichCurveKey key(
                     static_cast<float>(frame / frameRate),
@@ -395,8 +519,9 @@ UAnimSequence* FFaceCorrectionPreviewBuilder::apply(
             rotations.Add(transform.GetRotation());
             scales.Add(transform.GetScale3D());
         }
-        for (const FFaceCorrectionWordBlock& word : words)
+        for (int32 wordIndex = 0; wordIndex < words.Num(); ++wordIndex)
         {
+            const FFaceCorrectionWordBlock& word = words[wordIndex];
             if (word.visemes.IsEmpty())
             {
                 continue;
@@ -413,7 +538,7 @@ UAnimSequence* FFaceCorrectionPreviewBuilder::apply(
                     scales[frame]);
                 const FVisemeBlend blend = evaluateVisemeBlend(
                     word,
-                    config.nullVisemeId,
+                    wordPoseIndices[wordIndex],
                     frame);
                 if (!blend.isValid())
                 {
@@ -421,7 +546,7 @@ UAnimSequence* FFaceCorrectionPreviewBuilder::apply(
                 }
                 const FTransform blended = blendTransform(
                     current,
-                    evaluateJawTarget(blend, jawPoses, current),
+                    evaluateJawTarget(blend, poses),
                     word.evaluateWeight(frame));
                 translations[frame] = blended.GetTranslation();
                 rotations[frame] = blended.GetRotation();

@@ -129,6 +129,18 @@ When `/s/` is followed by `/t/`, we replace `/t/` with `NULL`. In other words:
 /ˈstikəm/ → SZ-NULL(t)-IH-NULL(k)-SCHWA-M
 ```
 
+### Rule 12: Use a relaxed pose for word-final `/n/`
+
+In words such as `lopen`, the final `/n/` can use a less pronounced pose. Add the recording under `Visemes → tdn → Alternative Animations` with the key `relaxedN`. In the ruleset, add an `Articulation` rule named `Relaxed final n`. Match `Current Phoneme = n` and `Word Position = end`. Add the `Assign Animation Variant` action and set `Animation Variant = relaxedN`.
+
+To enter the rule in Unreal, add an element to the ruleset's `Rules` array and paste this into that element using its property menu or right-click **Paste**.
+
+```text
+(ruleId=6B3211B14F1A4412B9E99F220073D813,displayName=INVTEXT("Relaxed final n"),stage=Articulation,conditions=((conditionType=CurrentPhoneme,matchValues=("n")),(conditionType=WordPosition,matchValues=("end"))),actions=((actionType=AssignAnimationVariant,animationVariant="relaxedN")))
+```
+
+Assign the rule through `Block Mouthing Rules → Add Rule` on a word or its final viseme. The selected animation supplies the mouth and jaw pose for the existing block and timing. For a phrase entered as one block, `end` means the last viseme of that block.
+
 ## Proposed system rules
 
 These rules do not change the linguistic conversion. They keep the generated result traceable and editable.

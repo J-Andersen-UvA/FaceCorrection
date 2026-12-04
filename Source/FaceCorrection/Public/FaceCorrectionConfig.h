@@ -18,6 +18,9 @@ struct FACECORRECTION_API FFaceCorrectionVisemeDefinition
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mouth Correction")
     TSoftObjectPtr<UAnimSequence> animation;
 
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mouth Correction")
+    TMap<FName, TSoftObjectPtr<UAnimSequence>> alternativeAnimations;
+
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mouth Correction", meta = (ClampMin = "1"))
     int32 defaultDurationFrames = 4;
 
@@ -87,6 +90,7 @@ public:
     int32 defaultVisemeBlendFrames = 2;
 
     FName findVisemeId(const FString& phoneme) const;
+    static FString normalizePhoneme(const FString& phoneme);
     const FFaceCorrectionVisemeDefinition* findViseme(FName visemeId) const;
     TArray<FName> getVisemeIds() const;
 

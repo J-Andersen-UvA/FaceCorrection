@@ -1,6 +1,6 @@
 #include "FaceCorrectionConfig.h"
 
-FName UFaceCorrectionConfig::findVisemeId(const FString& phoneme) const
+FString UFaceCorrectionConfig::normalizePhoneme(const FString& phoneme)
 {
     FString normalized = phoneme.TrimStartAndEnd();
     normalized.RemoveFromStart(TEXT("\u02C8"));
@@ -8,6 +8,12 @@ FName UFaceCorrectionConfig::findVisemeId(const FString& phoneme) const
     normalized.RemoveFromStart(TEXT("'"));
     normalized.RemoveFromEnd(TEXT("\u02D0"));
     normalized.RemoveFromEnd(TEXT(":"));
+    return normalized;
+}
+
+FName UFaceCorrectionConfig::findVisemeId(const FString& phoneme) const
+{
+    const FString normalized = normalizePhoneme(phoneme);
     for (const FFaceCorrectionPhonemeMapping& mapping : phonemeMappings)
     {
         if (mapping.phoneme.Equals(phoneme.TrimStartAndEnd(), ESearchCase::CaseSensitive) ||
