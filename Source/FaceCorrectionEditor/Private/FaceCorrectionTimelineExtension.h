@@ -36,6 +36,7 @@ public:
         UAnimSequence& source,
         FString& errorMessage) override;
     virtual bool deleteSelection() override;
+    virtual void clearSelection() override;
 
     const FHandposeTimelineExtensionContext& getContext() const;
     const TArray<FFaceCorrectionWordBlock>& getWords() const;

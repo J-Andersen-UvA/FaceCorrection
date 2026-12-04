@@ -1734,6 +1734,10 @@ bool FFaceCorrectionTimelineExtension::isEnabled() const
 void FFaceCorrectionTimelineExtension::setEnabled(const bool newEnabled)
 {
     enabled = newEnabled;
+    if (!enabled)
+    {
+        selectWord(INDEX_NONE);
+    }
     GConfig->SetBool(configSection, enabledKey, enabled, GEditorPerProjectIni);
     GConfig->Flush(false, GEditorPerProjectIni);
     if (context.requestPreviewRebuild)
@@ -1881,7 +1885,28 @@ int32 FFaceCorrectionTimelineExtension::getSelectedWordIndex() const
 
 void FFaceCorrectionTimelineExtension::selectWord(const int32 wordIndex)
 {
-    selectedWordIndex = words.IsValidIndex(wordIndex) ? wordIndex : INDEX_NONE;
+    if (!words.IsValidIndex(wordIndex))
+    {
+        clearSelection();
+    }
+    else
+    {
+        selectedWordIndex = wordIndex;
+        if (const TSharedPtr<SFaceCorrectionLane> pinned = lane.Pin())
+        {
+            pinned->Invalidate(EInvalidateWidgetReason::Layout | EInvalidateWidgetReason::Paint);
+        }
+    }
+    const TFunction<void(bool)> reportSelection = context.reportSelection;
+    if (reportSelection)
+    {
+        reportSelection(selectedWordIndex != INDEX_NONE);
+    }
+}
+
+void FFaceCorrectionTimelineExtension::clearSelection()
+{
+    selectedWordIndex = INDEX_NONE;
     if (const TSharedPtr<SFaceCorrectionLane> pinned = lane.Pin())
     {
         pinned->Invalidate(EInvalidateWidgetReason::Layout | EInvalidateWidgetReason::Paint);
@@ -2171,6 +2196,7 @@ void FFaceCorrectionTimelineExtension::reviewWord(const int32 wordIndex)
     {
         return;
     }
+    selectWord(wordIndex);
     const FFaceCorrectionWordBlock& word = words[wordIndex];
     TArray<FFaceCorrectionReviewItem> items;
     items.Reserve(word.visemes.Num());
@@ -2538,7 +2564,7 @@ void FFaceCorrectionTimelineExtension::deleteWord(const int32 wordIndex)
     if (words.IsValidIndex(wordIndex))
     {
         words.RemoveAt(wordIndex);
-        selectedWordIndex = INDEX_NONE;
+        selectWord(INDEX_NONE);
         wordsChanged();
     }
 }
