@@ -4,6 +4,8 @@
 #include "FaceCorrectionPreviewBuilder.h"
 #include "FaceCorrectionRuleSet.h"
 
+#include "Animation/AnimCurveTypes.h"
+#include "Animation/AnimData/IAnimationDataModel.h"
 #include "Animation/AnimSequenceBase.h"
 #include "AssetRegistry/AssetData.h"
 #include "ContentBrowserModule.h"
@@ -39,6 +41,7 @@ const TCHAR* configSection = TEXT("FaceCorrectionTimeline");
 const TCHAR* configKey = TEXT("LastConfigAsset");
 constexpr float faceLaneHeight = 152.0f;
 constexpr float faceLanePaintHeight = 148.0f;
+constexpr FLinearColor unsegmentedLaneColor(0.12f, 0.12f, 0.12f, 1.0f);
 constexpr float wordTop = 6.0f;
 constexpr float wordBlendHandleTop = 18.0f;
 constexpr float visemeTop = 38.0f;
@@ -554,6 +557,94 @@ public:
         owner = arguments._Owner;
     }
 
+    void refreshActivity(
+        const FHandposeTimelineExtensionContext& timeline,
+        const UFaceCorrectionConfig* config)
+    {
+        const TScriptInterface<IAnimationDataModel> model =
+            timeline.animation.IsValid() && config != nullptr
+                ? timeline.animation->GetDataModelInterface()
+                : TScriptInterface<IAnimationDataModel>();
+        if (activityModel.Get() != model.GetObject())
+        {
+            if (IAnimationDataModel* previousModel = Cast<IAnimationDataModel>(activityModel.Get()))
+            {
+                previousModel->GetModifiedEvent().RemoveAll(this);
+            }
+            activityModel = model.GetObject();
+            if (model)
+            {
+                model->GetModifiedEvent().AddSP(this, &SFaceCorrectionLane::onActivityModelModified);
+            }
+            activityDirty = true;
+        }
+
+        if (!model || config == nullptr || !timeline.frameRate.IsValid())
+        {
+            lowActivityRanges.Reset();
+            activityDirty = true;
+            return;
+        }
+        if (!activityDirty && activityCurveNames == config->applyToBlendshapes &&
+            activityThreshold == config->mouthingActivityThreshold &&
+            activityLastFrame == timeline.lastFrame && activityFrameRate == timeline.frameRate)
+        {
+            return;
+        }
+        activityDirty = false;
+        activityCurveNames = config->applyToBlendshapes;
+        activityThreshold = config->mouthingActivityThreshold;
+        activityLastFrame = timeline.lastFrame;
+        activityFrameRate = timeline.frameRate;
+        lowActivityRanges.Reset();
+
+        TArray<const FFloatCurve*> curves;
+        for (const FName name : activityCurveNames)
+        {
+            if (name.IsNone())
+            {
+                continue;
+            }
+            const FAnimationCurveIdentifier curveId(name, ERawCurveTrackTypes::RCT_Float);
+            if (const FFloatCurve* curve = model->FindFloatCurve(curveId))
+            {
+                curves.AddUnique(curve);
+            }
+        }
+        if (curves.IsEmpty())
+        {
+            return;
+        }
+
+        const double secondsPerFrame = timeline.frameRate.AsInterval();
+        int32 rangeStart = INDEX_NONE;
+        for (int32 frame = 0; frame <= timeline.lastFrame; ++frame)
+        {
+            const float time = static_cast<float>(frame * secondsPerFrame);
+            double sum = 0.0;
+            for (const FFloatCurve* curve : curves)
+            {
+                sum += curve->Evaluate(time);
+            }
+            if (sum / curves.Num() < activityThreshold)
+            {
+                if (rangeStart == INDEX_NONE)
+                {
+                    rangeStart = frame;
+                }
+            }
+            else if (rangeStart != INDEX_NONE)
+            {
+                lowActivityRanges.Emplace(rangeStart, frame);
+                rangeStart = INDEX_NONE;
+            }
+        }
+        if (rangeStart != INDEX_NONE)
+        {
+            lowActivityRanges.Emplace(rangeStart, timeline.lastFrame + 1);
+        }
+    }
+
     virtual FVector2D ComputeDesiredSize(float) const override
     {
         const TSharedPtr<FFaceCorrectionTimelineExtension> extension = owner.Pin();
@@ -610,6 +701,13 @@ public:
                     color);
             }
         };
+
+        for (const TRange<int32>& range : lowActivityRanges)
+        {
+            const float left = timeline.getOffsetAtFrame(range.GetLowerBoundValue());
+            const float right = timeline.getOffsetAtFrame(range.GetUpperBoundValue());
+            drawBox(0, left, 0.0f, right - left, geometry.GetLocalSize().Y, unsegmentedLaneColor);
+        }
 
         const float trimStartX = timeline.getOffsetAtFrame(timeline.trimStartFrame);
         const float trimEndX = timeline.getOffsetAtFrame(timeline.trimEndFrame + 1);
@@ -1398,6 +1496,14 @@ private:
         return {};
     }
 
+    void onActivityModelModified(
+        const EAnimDataModelNotifyType&,
+        IAnimationDataModel*,
+        const FAnimDataModelNotifPayload&)
+    {
+        activityDirty = true;
+    }
+
     static int32 getInsertionBoundary(
         const FHandposeTimelineExtensionContext& timeline,
         const float offset)
@@ -1582,6 +1688,13 @@ private:
     }
 
     TWeakPtr<FFaceCorrectionTimelineExtension> owner;
+    TWeakObjectPtr<UObject> activityModel;
+    TArray<FName> activityCurveNames;
+    TArray<TRange<int32>> lowActivityRanges;
+    FFrameRate activityFrameRate;
+    float activityThreshold = 0.0f;
+    int32 activityLastFrame = INDEX_NONE;
+    bool activityDirty = true;
     FHit hover;
     FHit drag;
     int32 dragFrame = 0;
@@ -1707,6 +1820,7 @@ void FFaceCorrectionTimelineExtension::updateContext(
     context = newContext;
     if (const TSharedPtr<SFaceCorrectionLane> pinned = lane.Pin())
     {
+        pinned->refreshActivity(context, enabled ? config.Get() : nullptr);
         pinned->Invalidate(EInvalidateWidgetReason::Layout | EInvalidateWidgetReason::Paint);
     }
 }

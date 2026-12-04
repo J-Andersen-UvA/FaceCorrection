@@ -67,6 +67,10 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Application")
     FName jawBone;
 
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Timeline",
+        meta = (ClampMin = "0.0", ClampMax = "1.0", ToolTip = "Shade frames where the average of the configured blendshapes on the source animation is below this value."))
+    float mouthingActivityThreshold = 0.05f;
+
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Timeline", meta = (ClampMin = "1"))
     int32 fallbackVisemeDurationFrames = 4;
 
