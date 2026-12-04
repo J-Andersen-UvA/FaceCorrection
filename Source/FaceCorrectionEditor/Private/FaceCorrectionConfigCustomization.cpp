@@ -192,7 +192,7 @@ FReply FFaceCorrectionConfigCustomization::populateFromFolder()
     }
 
     const FScopedTransaction transaction(
-        FText::FromString(TEXT("Populate Face Correction Visemes")));
+        FText::FromString(TEXT("Populate Mouth Correction Visemes")));
     targetConfig->Modify();
     targetConfig->visemeFolder = folder;
     targetConfig->visemes = MoveTemp(populated);
@@ -210,7 +210,7 @@ FReply FFaceCorrectionConfigCustomization::populateFromFolder()
             targetConfig->visemes.Num(),
             targetConfig->visemes.Num() == 1 ? TEXT("") : TEXT("s"),
             *folder)),
-        FText::FromString(TEXT("Face Correction Visemes")));
+        FText::FromString(TEXT("Mouth Correction Visemes")));
     return FReply::Handled();
 }
 
@@ -252,7 +252,7 @@ FReply FFaceCorrectionConfigCustomization::populatePhonemeMappings()
     }
 
     const FScopedTransaction transaction(
-        FText::FromString(TEXT("Populate Face Correction Phoneme Mappings")));
+        FText::FromString(TEXT("Populate Mouth Correction Phoneme Mappings")));
     targetConfig->Modify();
     targetConfig->phonemeMappings = MoveTemp(mappings);
     targetConfig->PostEditChange();
@@ -269,6 +269,6 @@ FReply FFaceCorrectionConfigCustomization::populatePhonemeMappings()
             targetConfig->phonemeMappings.Num(),
             mappedCount,
             targetConfig->phonemeMappings.Num() - mappedCount)),
-        FText::FromString(TEXT("Face Correction Phoneme Mappings")));
+        FText::FromString(TEXT("Mouth Correction Phoneme Mappings")));
     return FReply::Handled();
 }

@@ -4,7 +4,7 @@
 #include "Engine/DeveloperSettings.h"
 #include "FaceCorrectionSettings.generated.h"
 
-UCLASS(Config = EditorPerProjectUserSettings, DefaultConfig, meta = (DisplayName = "Face Correction"))
+UCLASS(Config = EditorPerProjectUserSettings, DefaultConfig, meta = (DisplayName = "Mouth Correction"))
 class FACECORRECTION_API UFaceCorrectionSettings : public UDeveloperSettings
 {
     GENERATED_BODY()

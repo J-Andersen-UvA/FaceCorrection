@@ -179,7 +179,7 @@ UAnimSequence* FFaceCorrectionPreviewBuilder::apply(
     const bool applyJaw = !config.jawBone.IsNone();
     if (curveNames.IsEmpty() && !applyJaw)
     {
-        errorMessage = TEXT("Add at least one blendshape or a jaw bone to the Face Correction config.");
+        errorMessage = TEXT("Add at least one blendshape or a jaw bone to the Mouth Correction config.");
         return nullptr;
     }
 
@@ -270,7 +270,7 @@ UAnimSequence* FFaceCorrectionPreviewBuilder::apply(
             TEXT("FaceCorrectionPreview")));
     if (output == nullptr)
     {
-        errorMessage = TEXT("Unreal could not create the Face Correction preview animation.");
+        errorMessage = TEXT("Unreal could not create the Mouth Correction preview animation.");
         return nullptr;
     }
     output->ClearFlags(RF_Public | RF_Standalone);
@@ -279,7 +279,7 @@ UAnimSequence* FFaceCorrectionPreviewBuilder::apply(
     IAnimationDataController& controller = output->GetController();
     IAnimationDataController::FScopedBracket bracket(
         controller,
-        FText::FromString(TEXT("Apply Face Correction preview")),
+        FText::FromString(TEXT("Apply Mouth Correction preview")),
         false);
     for (const FName curveName : curveNames)
     {

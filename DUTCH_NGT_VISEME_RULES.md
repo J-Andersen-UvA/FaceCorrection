@@ -9,7 +9,7 @@ The input is a sequence of spoken-Dutch phonemes. We alter the sequence and its 
 ## Processing order
 
 1. Convert the Dutch text to phonemes while preserving sequence, stress and vowel length.
-2. Create an initial block for each phoneme and fit the blocks to the original mouthing duration when that duration becomes available.
+2. Use the source animation's blendshape activity to suggest the original mouthing range, then fit the phoneme blocks to the range selected on the timeline.
 3. Replace invisible phonemes and confirmed context-dependent omissions with `NULL`.
 4. Map the other phonemes to viseme poses.
 5. Apply vowel length and tentative stress weighting.
@@ -52,7 +52,9 @@ When a phoneme is invisible, we replace it with `NULL`. The initial invisible ph
 
 When `avatarMouthing` differs from the original phoneme sequence, we preserve the duration of the original mouthing and initially preserve the relative duration of each part. A replaced phoneme becomes a `NULL` block with the same relative position and duration.
 
-We do not yet have a programmatic method for detecting the start and end of the original mouthing. Until that method exists, the user sets the word-block duration on the timeline and the generated child blocks are fitted proportionally inside it.
+To estimate the original mouthing length, average the source animation's available curves listed in `Apply To Blendshapes` at each frame. A run of frames at or above the config's `Mouthing Activity Threshold` (default `0.05`) suggests a mouthing range. Frames below the threshold are shaded gray.
+
+The threshold provides a visual suggestion. The user confirms or adjusts the range by dragging on the Mouth Correction lane, and the generated child blocks fit proportionally inside that range.
 
 ### Rule 3: Stress may increase block weighting
 

@@ -12,16 +12,16 @@ struct FACECORRECTION_API FFaceCorrectionVisemeDefinition
 {
     GENERATED_BODY()
 
-    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Face Correction")
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mouth Correction")
     FName visemeId;
 
-    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Face Correction")
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mouth Correction")
     TSoftObjectPtr<UAnimSequence> animation;
 
-    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Face Correction", meta = (ClampMin = "1"))
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mouth Correction", meta = (ClampMin = "1"))
     int32 defaultDurationFrames = 4;
 
-    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Face Correction")
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mouth Correction")
     FLinearColor color = FLinearColor(0.12f, 0.42f, 0.57f, 1.0f);
 };
 
@@ -30,10 +30,10 @@ struct FACECORRECTION_API FFaceCorrectionPhonemeMapping
 {
     GENERATED_BODY()
 
-    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Face Correction")
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mouth Correction")
     FString phoneme;
 
-    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Face Correction", meta = (GetOptions = "getVisemeOptions"))
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mouth Correction", meta = (GetOptions = "getVisemeOptions"))
     FName visemeId;
 };
 

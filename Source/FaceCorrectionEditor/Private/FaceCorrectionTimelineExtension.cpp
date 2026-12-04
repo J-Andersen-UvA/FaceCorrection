@@ -39,6 +39,7 @@ namespace
 {
 const TCHAR* configSection = TEXT("FaceCorrectionTimeline");
 const TCHAR* configKey = TEXT("LastConfigAsset");
+const TCHAR* enabledKey = TEXT("TimelineEnabled");
 constexpr float faceLaneHeight = 152.0f;
 constexpr float faceLanePaintHeight = 148.0f;
 constexpr FLinearColor unsegmentedLaneColor(0.12f, 0.12f, 0.12f, 1.0f);
@@ -1717,7 +1718,7 @@ FName FFaceCorrectionTimelineExtension::getExtensionId() const
 
 FText FFaceCorrectionTimelineExtension::getDisplayName() const
 {
-    return FText::FromString(TEXT("Face Correction"));
+    return FText::FromString(TEXT("Mouth Correction"));
 }
 
 FText FFaceCorrectionTimelineExtension::getTooltip() const
@@ -1733,6 +1734,8 @@ bool FFaceCorrectionTimelineExtension::isEnabled() const
 void FFaceCorrectionTimelineExtension::setEnabled(const bool newEnabled)
 {
     enabled = newEnabled;
+    GConfig->SetBool(configSection, enabledKey, enabled, GEditorPerProjectIni);
+    GConfig->Flush(false, GEditorPerProjectIni);
     if (context.requestPreviewRebuild)
     {
         context.requestPreviewRebuild(true);
@@ -1741,8 +1744,8 @@ void FFaceCorrectionTimelineExtension::setEnabled(const bool newEnabled)
     {
         context.setStatus(FText::FromString(
             enabled
-                ? TEXT("Face correction mode is active. Click the lane to insert a word.")
-                : TEXT("Face correction mode is inactive.")));
+                ? TEXT("Mouth correction mode is active. Click the lane to insert a word.")
+                : TEXT("Mouth correction mode is inactive.")));
     }
 }
 
@@ -1773,7 +1776,7 @@ TSharedRef<SWidget> FFaceCorrectionTimelineExtension::createLane()
                 .VAlign(VAlign_Center)
                 [
                     SNew(STextBlock)
-                    .Text(FText::FromString(TEXT("Face Correction")))
+                    .Text(FText::FromString(TEXT("Mouth Correction")))
                     .Font(FAppStyle::GetFontStyle(TEXT("BoldFont")))
                 ]
                 + SHorizontalBox::Slot()
@@ -1894,7 +1897,7 @@ void FFaceCorrectionTimelineExtension::openSettings()
     }
 
     const TSharedRef<SWindow> window = SNew(SWindow)
-        .Title(FText::FromString(TEXT("Face Correction Settings")))
+        .Title(FText::FromString(TEXT("Mouth Correction Settings")))
         .ClientSize(FVector2D(540.0f, 190.0f))
         .SupportsMaximize(false)
         .SupportsMinimize(false);
@@ -1927,7 +1930,7 @@ void FFaceCorrectionTimelineExtension::openSettings()
                 })
             [
                 SNew(STextBlock)
-                .Text(FText::FromString(TEXT("Enable Face Correction timeline")))
+                .Text(FText::FromString(TEXT("Enable Mouth Correction timeline")))
             ]
         ]
         + SVerticalBox::Slot()
@@ -1940,7 +1943,7 @@ void FFaceCorrectionTimelineExtension::openSettings()
             .VAlign(VAlign_Center)
             [
                 SNew(STextBlock)
-                .Text(FText::FromString(TEXT("Face Correction Config")))
+                .Text(FText::FromString(TEXT("Mouth Correction Config")))
             ]
             + SHorizontalBox::Slot()
             .FillWidth(2.0f)
@@ -2005,7 +2008,7 @@ void FFaceCorrectionTimelineExtension::openSettings()
                         if (*selectedEnabled && !selectedConfig->IsValid())
                         {
                             errorText->SetText(FText::FromString(
-                                TEXT("Choose a Face Correction config before enabling the timeline.")));
+                                TEXT("Choose a Mouth Correction config before enabling the timeline.")));
                             return FReply::Handled();
                         }
                         pinned->setConfig(selectedConfig->Get());
@@ -2036,7 +2039,11 @@ void FFaceCorrectionTimelineExtension::restoreConfig()
     if (GConfig->GetString(configSection, configKey, assetPath, GEditorPerProjectIni) &&
         !assetPath.IsEmpty())
     {
-        setConfig(LoadObject<UFaceCorrectionConfig>(nullptr, *assetPath));
+        config.Reset(LoadObject<UFaceCorrectionConfig>(nullptr, *assetPath));
+    }
+    if (config.IsValid())
+    {
+        GConfig->GetBool(configSection, enabledKey, enabled, GEditorPerProjectIni);
     }
 }
 
@@ -2068,7 +2075,7 @@ void FFaceCorrectionTimelineExtension::insertWordAtFrame(
         if (context.setStatus)
         {
             context.setStatus(FText::FromString(
-                TEXT("Choose a Face Correction config before inserting a word.")));
+                TEXT("Choose a Mouth Correction config before inserting a word.")));
         }
         return;
     }
@@ -2188,7 +2195,7 @@ void FFaceCorrectionTimelineExtension::openRulesForBlock(
         FMessageDialog::Open(
             EAppMsgType::Ok,
             FText::FromString(
-                TEXT("Assign a Mouthing Rule Set in the selected Face Correction config first.")));
+                TEXT("Assign a Mouthing Rule Set in the selected Mouth Correction config first.")));
         return;
     }
     if (const TSharedPtr<SWindow> existing = rulesWindow.Pin())
@@ -2571,7 +2578,7 @@ bool FFaceCorrectionTimelineExtension::convertText(
 {
     if (config.Get() == nullptr)
     {
-        errorMessage = TEXT("Choose a Face Correction config.");
+        errorMessage = TEXT("Choose a Mouth Correction config.");
         return false;
     }
 #if WITH_PIPER_TTS
@@ -2579,7 +2586,7 @@ bool FFaceCorrectionTimelineExtension::convertText(
         Cast<UPiperVoiceProfile>(config->phonemeProfile.LoadSynchronous());
     if (profile == nullptr)
     {
-        errorMessage = TEXT("Choose a Piper voice profile in the Face Correction config.");
+        errorMessage = TEXT("Choose a Piper voice profile in the Mouth Correction config.");
         return false;
     }
     phonemeText = UPiperBlueprintLibrary::textToPhonemes(text, profile, errorMessage);
@@ -2837,7 +2844,7 @@ void FFaceCorrectionTimelineExtension::commitReview(
     wordsChanged();
     if (context.setStatus)
     {
-        context.setStatus(FText::FromString(TEXT("Added word mouthing to the Face Correction timeline.")));
+        context.setStatus(FText::FromString(TEXT("Added word mouthing to the Mouth Correction timeline.")));
     }
 }
 
