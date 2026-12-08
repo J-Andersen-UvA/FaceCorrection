@@ -260,7 +260,7 @@ float evaluateVisemeInfluence(
         else
         {
             const FFaceCorrectionVisemeBlock& viseme = word.visemes[visemeIndex];
-            localWeight = frame >= viseme.startFrame && frame <= viseme.endFrame
+            localWeight = frame >= viseme.startFrame && frame < viseme.endFrame + 1.0
                 ? 1.0f
                 : 0.0f;
         }
