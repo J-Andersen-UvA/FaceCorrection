@@ -29,6 +29,7 @@
 #include "Widgets/Layout/SScrollBox.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/SLeafWidget.h"
+#include "Widgets/SNullWidget.h"
 #include "Widgets/SWindow.h"
 #include "Widgets/Text/STextBlock.h"
 
@@ -2632,6 +2633,67 @@ void FFaceCorrectionTimelineExtension::openRulesForBlock(
             return;
         }
 
+        const auto addRuleRow = [&appliedRuleRows](
+            const TSharedRef<SWidget>& leadingControl,
+            const FText& name,
+            const FFaceCorrectionRuleDefinition* definition,
+            const TSharedRef<SWidget>& actions)
+        {
+            const FText stage = definition != nullptr
+                ? StaticEnum<EFaceCorrectionRuleStage>()->GetDisplayNameTextByValue(
+                    static_cast<int64>(definition->stage))
+                : FText::GetEmpty();
+            appliedRuleRows->AddSlot()
+            .AutoHeight()
+            .Padding(0.0f, 2.0f)
+            [
+                SNew(SBorder)
+                .BorderImage(FAppStyle::GetBrush(TEXT("ToolPanel.GroupBorder")))
+                .Padding(6.0f, 4.0f)
+                [
+                    SNew(SBox)
+                    .MinDesiredHeight(22.0f)
+                    [
+                        SNew(SHorizontalBox)
+                        + SHorizontalBox::Slot()
+                        .AutoWidth()
+                        .VAlign(VAlign_Center)
+                        .Padding(0.0f, 0.0f, 8.0f, 0.0f)
+                        [
+                            SNew(SBox)
+                            .WidthOverride(20.0f)
+                            .HAlign(HAlign_Center)
+                            [
+                                leadingControl
+                            ]
+                        ]
+                        + SHorizontalBox::Slot()
+                        .FillWidth(1.0f)
+                        .VAlign(VAlign_Center)
+                        [
+                            SNew(STextBlock)
+                            .Text(name)
+                        ]
+                        + SHorizontalBox::Slot()
+                        .AutoWidth()
+                        .VAlign(VAlign_Center)
+                        .Padding(8.0f, 0.0f)
+                        [
+                            SNew(STextBlock)
+                            .Text(stage)
+                            .ColorAndOpacity(FSlateColor::UseSubduedForeground())
+                        ]
+                        + SHorizontalBox::Slot()
+                        .AutoWidth()
+                        .VAlign(VAlign_Center)
+                        [
+                            actions
+                        ]
+                    ]
+                ]
+            ];
+        };
+
         const TArray<FGuid>* wordDisabledDefaults = visemeId.IsValid()
             ? pinned->findBlockRuleIds(wordId, FGuid()).disabledDefaults : nullptr;
         bool hasDefaultRules = false;
@@ -2656,10 +2718,7 @@ void FFaceCorrectionTimelineExtension::openRulesForBlock(
                 ];
                 hasDefaultRules = true;
             }
-            appliedRuleRows->AddSlot()
-            .AutoHeight()
-            .Padding(6.0f, 3.0f)
-            [
+            addRuleRow(
                 SNew(SCheckBox)
                 .IsChecked(checked ? ECheckBoxState::Checked : ECheckBoxState::Unchecked)
                 .IsEnabled(!disabledOnWord)
@@ -2688,12 +2747,10 @@ void FFaceCorrectionTimelineExtension::openRulesForBlock(
                                 }
                             }
                         }
-                    })
-                [
-                    SNew(STextBlock)
-                    .Text(rule.displayName)
-                ]
-            ];
+                    }),
+                rule.displayName,
+                &rule,
+                SNullWidget::NullWidget);
         }
 
         const TArray<FGuid>* appliedRuleIds = blockRules.applied;
@@ -2732,43 +2789,12 @@ void FFaceCorrectionTimelineExtension::openRulesForBlock(
             const FText name = definition != nullptr
                 ? definition->displayName
                 : FText::FromString(TEXT("Missing rule"));
-            const FText stage = definition != nullptr
-                ? StaticEnum<EFaceCorrectionRuleStage>()->GetDisplayNameTextByValue(
-                    static_cast<int64>(definition->stage))
-                : FText::GetEmpty();
-            appliedRuleRows->AddSlot()
-            .AutoHeight()
-            .Padding(0.0f, 2.0f)
-            [
-                SNew(SBorder)
-                .BorderImage(FAppStyle::GetBrush(TEXT("ToolPanel.GroupBorder")))
-                .Padding(6.0f, 4.0f)
-                [
+            addRuleRow(
+                SNew(STextBlock).Text(FText::AsNumber(index + 1)),
+                name,
+                definition,
+                (
                     SNew(SHorizontalBox)
-                    + SHorizontalBox::Slot()
-                    .AutoWidth()
-                    .VAlign(VAlign_Center)
-                    .Padding(0.0f, 0.0f, 8.0f, 0.0f)
-                    [
-                        SNew(STextBlock)
-                        .Text(FText::AsNumber(index + 1))
-                    ]
-                    + SHorizontalBox::Slot()
-                    .FillWidth(1.0f)
-                    .VAlign(VAlign_Center)
-                    [
-                        SNew(STextBlock)
-                        .Text(name)
-                    ]
-                    + SHorizontalBox::Slot()
-                    .AutoWidth()
-                    .VAlign(VAlign_Center)
-                    .Padding(8.0f, 0.0f)
-                    [
-                        SNew(STextBlock)
-                        .Text(stage)
-                        .ColorAndOpacity(FSlateColor::UseSubduedForeground())
-                    ]
                     + SHorizontalBox::Slot()
                     .AutoWidth()
                     [
@@ -2846,8 +2872,7 @@ void FFaceCorrectionTimelineExtension::openRulesForBlock(
                                 return FReply::Handled();
                             })
                     ]
-                ]
-            ];
+                ));
         }
     };
 
