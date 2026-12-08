@@ -2717,12 +2717,28 @@ void FFaceCorrectionTimelineExtension::openRulesForBlock(
     {
         appliedRuleRows->ClearChildren();
         const TSharedPtr<FFaceCorrectionTimelineExtension> pinned = weak.Pin();
-        const FBlockRuleIds blockRules = pinned.IsValid()
-            ? pinned->findBlockRuleIds(wordId, visemeId) : FBlockRuleIds();
-        if (blockRules.applied == nullptr)
+        const FFaceCorrectionWordBlock* currentWord = pinned.IsValid()
+            ? pinned->words.FindByPredicate([wordId](const FFaceCorrectionWordBlock& candidate)
+                {
+                    return candidate.blockId == wordId;
+                })
+            : nullptr;
+        if (currentWord == nullptr)
         {
             return;
         }
+        const int32 currentVisemeIndex = visemeId.IsValid()
+            ? currentWord->visemes.IndexOfByPredicate([visemeId](const FFaceCorrectionVisemeBlock& candidate)
+                {
+                    return candidate.blockId == visemeId;
+                })
+            : INDEX_NONE;
+        if (visemeId.IsValid() && currentVisemeIndex == INDEX_NONE)
+        {
+            return;
+        }
+        const FFaceCorrectionVisemeBlock* currentViseme = visemeId.IsValid()
+            ? &currentWord->visemes[currentVisemeIndex] : nullptr;
 
         const auto addRuleRow = [&appliedRuleRows](
             const TSharedRef<SWidget>& leadingControl,
@@ -2785,18 +2801,19 @@ void FFaceCorrectionTimelineExtension::openRulesForBlock(
             ];
         };
 
-        const TArray<FGuid>* wordDisabledDefaults = visemeId.IsValid()
-            ? pinned->findBlockRuleIds(wordId, FGuid()).disabledDefaults : nullptr;
+        const TArray<FGuid>& disabledDefaults = currentViseme != nullptr
+            ? currentViseme->disabledDefaultRuleIds : currentWord->disabledDefaultRuleIds;
         bool hasDefaultRules = false;
         for (const FFaceCorrectionRuleDefinition& rule : ruleSet->Get()->rules)
         {
-            if (!rule.enabled || !rule.enabledByDefault)
+            if (!rule.enabled || !rule.enabledByDefault ||
+                !FFaceCorrectionPreviewBuilder::ruleMatchesBlock(rule, *currentWord, currentVisemeIndex))
             {
                 continue;
             }
             const FGuid ruleId = rule.ruleId;
-            const bool disabledOnWord = wordDisabledDefaults != nullptr && wordDisabledDefaults->Contains(ruleId);
-            const bool checked = !disabledOnWord && !blockRules.disabledDefaults->Contains(ruleId);
+            const bool disabledOnWord = currentViseme != nullptr && currentWord->disabledDefaultRuleIds.Contains(ruleId);
+            const bool checked = !disabledOnWord && !disabledDefaults.Contains(ruleId);
             if (!hasDefaultRules)
             {
                 appliedRuleRows->AddSlot()
@@ -2844,7 +2861,8 @@ void FFaceCorrectionTimelineExtension::openRulesForBlock(
                 SNullWidget::NullWidget);
         }
 
-        const TArray<FGuid>* appliedRuleIds = blockRules.applied;
+        const TArray<FGuid>* appliedRuleIds = currentViseme != nullptr
+            ? &currentViseme->appliedRuleIds : &currentWord->appliedRuleIds;
         if (appliedRuleIds->IsEmpty())
         {
             appliedRuleRows->AddSlot()

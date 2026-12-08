@@ -6,6 +6,8 @@
 class UAnimSequence;
 class UFaceCorrectionConfig;
 class UFaceCorrectionRuleSet;
+struct FFaceCorrectionRuleDefinition;
+
 struct FFaceCorrectionTongueGesture
 {
     int32 visemeIndex = INDEX_NONE;
@@ -24,6 +26,11 @@ struct FFaceCorrectionTongueGesture
 class FFaceCorrectionPreviewBuilder
 {
 public:
+    static bool ruleMatchesBlock(
+        const FFaceCorrectionRuleDefinition& rule,
+        const FFaceCorrectionWordBlock& word,
+        int32 visemeIndex);
+
     static TArray<FText> describeMatchingRules(
         const UFaceCorrectionRuleSet* ruleSet,
         const FFaceCorrectionWordBlock& word);

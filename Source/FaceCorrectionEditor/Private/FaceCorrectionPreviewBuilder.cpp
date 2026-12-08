@@ -124,10 +124,7 @@ TArray<const FFaceCorrectionRuleDefinition*, TInlineAllocator<4>> matchingRules(
         if (!rule.enabled || (rule.enabledByDefault &&
                 (word.disabledDefaultRuleIds.Contains(rule.ruleId) ||
                     viseme.disabledDefaultRuleIds.Contains(rule.ruleId))) ||
-            rule.conditions.ContainsByPredicate([&word, index](const FFaceCorrectionRuleCondition& condition)
-                {
-                    return !matchesRuleCondition(condition, word, index);
-                }))
+            !FFaceCorrectionPreviewBuilder::ruleMatchesBlock(rule, word, index))
         {
             return;
         }
@@ -300,6 +297,32 @@ FTransform evaluateJawTarget(
         poses[blend.nextPose].jaw,
         blend.alpha);
 }
+}
+
+bool FFaceCorrectionPreviewBuilder::ruleMatchesBlock(
+    const FFaceCorrectionRuleDefinition& rule,
+    const FFaceCorrectionWordBlock& word,
+    const int32 visemeIndex)
+{
+    const auto matchesViseme = [&rule, &word](const int32 index)
+    {
+        return !rule.conditions.ContainsByPredicate([&word, index](const FFaceCorrectionRuleCondition& condition)
+        {
+            return !matchesRuleCondition(condition, word, index);
+        });
+    };
+    if (visemeIndex != INDEX_NONE)
+    {
+        return word.visemes.IsValidIndex(visemeIndex) && matchesViseme(visemeIndex);
+    }
+    for (int32 index = 0; index < word.visemes.Num(); ++index)
+    {
+        if (matchesViseme(index))
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 TArray<FText> FFaceCorrectionPreviewBuilder::describeMatchingRules(
