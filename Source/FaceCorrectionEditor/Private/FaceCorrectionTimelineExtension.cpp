@@ -290,10 +290,25 @@ private:
     FMove onMove;
 };
 
+class SFaceCorrectionDialog final : public SWindow
+{
+public:
+    virtual FReply OnPreviewKeyDown(const FGeometry& geometry, const FKeyEvent& event) override
+    {
+        if (event.GetKey() == EKeys::Escape)
+        {
+            RequestDestroyWindow();
+            return FReply::Handled();
+        }
+        return SWindow::OnPreviewKeyDown(geometry, event);
+    }
+};
+
 class SFaceCorrectionReviewWidget final : public SCompoundWidget
 {
 public:
     using FContinue = TFunction<void(const TArray<FFaceCorrectionReviewItem>&)>;
+    using FDescribeRules = TFunction<TArray<FText>(const TArray<FFaceCorrectionReviewItem>&)>;
 
     SLATE_BEGIN_ARGS(SFaceCorrectionReviewWidget) {}
         SLATE_ARGUMENT(TArray<FFaceCorrectionReviewItem>, Items)
@@ -302,6 +317,7 @@ public:
         SLATE_ARGUMENT(int32, SelectedDuration)
         SLATE_ARGUMENT(TWeakPtr<SWindow>, OwnerWindow)
         SLATE_ARGUMENT(FContinue, OnContinue)
+        SLATE_ARGUMENT(FDescribeRules, DescribeRules)
     SLATE_END_ARGS()
 
     void Construct(const FArguments& arguments)
@@ -312,6 +328,7 @@ public:
         selectedDuration = arguments._SelectedDuration;
         ownerWindow = arguments._OwnerWindow;
         onContinue = arguments._OnContinue;
+        describeRules = arguments._DescribeRules;
 
         ChildSlot
         [
@@ -423,6 +440,11 @@ public:
         rebuildRows();
     }
 
+    void refreshRuleIndicators()
+    {
+        ruleTooltips = describeRules(items);
+    }
+
 private:
     TSharedRef<SWidget> makeVisemeMenu(const int32 itemIndex)
     {
@@ -465,6 +487,7 @@ private:
         {
             return;
         }
+        refreshRuleIndicators();
         rows->ClearChildren();
         for (int32 index = 0; index < items.Num(); ++index)
         {
@@ -501,12 +524,13 @@ private:
                     SNew(SEditableTextBox)
                     .Text(FText::FromString(items[index].phoneme))
                     .HintText(FText::FromString(TEXT("Source phoneme")))
-                    .OnTextCommitted_Lambda(
-                        [this, index](const FText& text, ETextCommit::Type)
+                    .OnTextChanged_Lambda(
+                        [this, index](const FText& text)
                         {
                             if (items.IsValidIndex(index))
                             {
                                 items[index].phoneme = text.ToString();
+                                refreshRuleIndicators();
                             }
                         })
                 ]
@@ -528,6 +552,30 @@ private:
                     ]
                     .OnGetMenuContent_Lambda(
                         [this, index]() { return makeVisemeMenu(index); })
+                ]
+                + SHorizontalBox::Slot()
+                .AutoWidth()
+                .VAlign(VAlign_Center)
+                [
+                    SNew(SBox)
+                    .WidthOverride(20.0f)
+                    .HAlign(HAlign_Center)
+                    [
+                        SNew(STextBlock)
+                        .Text(FText::FromString(TEXT("!")))
+                        .Font(FAppStyle::GetFontStyle(TEXT("BoldFont")))
+                        .ColorAndOpacity(FLinearColor(1.0f, 0.8f, 0.05f))
+                        .Visibility_Lambda([this, index]()
+                        {
+                            return ruleTooltips.IsValidIndex(index) && !ruleTooltips[index].IsEmpty()
+                                ? EVisibility::Visible : EVisibility::Hidden;
+                        })
+                        .ToolTipText_Lambda([this, index]()
+                        {
+                            return ruleTooltips.IsValidIndex(index)
+                                ? ruleTooltips[index] : FText::GetEmpty();
+                        })
+                    ]
                 ]
                 + SHorizontalBox::Slot()
                 .AutoWidth()
@@ -556,6 +604,8 @@ private:
     int32 selectedDuration = INDEX_NONE;
     TWeakPtr<SWindow> ownerWindow;
     FContinue onContinue;
+    FDescribeRules describeRules;
+    TArray<FText> ruleTooltips;
     TSharedPtr<SVerticalBox> rows;
 };
 }
@@ -1990,6 +2040,10 @@ void FFaceCorrectionTimelineExtension::onRuleSetChanged(UObject* object, FProper
         {
             wordsChanged();
         }
+        else
+        {
+            refreshReviewRules.ExecuteIfBound();
+        }
     }
 }
 
@@ -2203,8 +2257,9 @@ void FFaceCorrectionTimelineExtension::openSettings()
         return;
     }
 
-    const TSharedRef<SWindow> window = SNew(SWindow)
+    const TSharedRef<SWindow> window = SNew(SFaceCorrectionDialog)
         .Title(FText::FromString(TEXT("Mouth Correction Settings")))
+        .IsTopmostWindow(true)
         .ClientSize(FVector2D(540.0f, 190.0f))
         .SupportsMaximize(false)
         .SupportsMinimize(false);
@@ -2392,8 +2447,9 @@ void FFaceCorrectionTimelineExtension::insertWordAtFrame(
         return;
     }
 
-    const TSharedRef<SWindow> window = SNew(SWindow)
+    const TSharedRef<SWindow> window = SNew(SFaceCorrectionDialog)
         .Title(FText::FromString(TEXT("Insert Word Mouthing")))
+        .IsTopmostWindow(true)
         .ClientSize(FVector2D(460.0f, 160.0f))
         .SupportsMaximize(false)
         .SupportsMinimize(false);
@@ -2531,8 +2587,9 @@ void FFaceCorrectionTimelineExtension::openRulesForBlock(
     }
 
     const TSharedRef<SVerticalBox> appliedRuleRows = SNew(SVerticalBox);
-    const TSharedRef<SWindow> window = SNew(SWindow)
+    const TSharedRef<SWindow> window = SNew(SFaceCorrectionDialog)
         .Title(FText::FromString(TEXT("Block Mouthing Rules")))
+        .IsTopmostWindow(true)
         .ClientSize(FVector2D(620.0f, 420.0f))
         .SupportsMaximize(false)
         .SupportsMinimize(false);
@@ -2798,8 +2855,9 @@ void FFaceCorrectionTimelineExtension::openRulesForBlock(
                     [weak, weakWindow, ruleSet, rebuildRows, wordId, visemeId]()
                     {
                         const TSharedRef<SVerticalBox> pickerRows = SNew(SVerticalBox);
-                        const TSharedRef<SWindow> picker = SNew(SWindow)
+                        const TSharedRef<SWindow> picker = SNew(SFaceCorrectionDialog)
                             .Title(FText::FromString(TEXT("Add Rule to Block")))
+                            .IsTopmostWindow(true)
                             .ClientSize(FVector2D(440.0f, 360.0f))
                             .SupportsMaximize(false)
                             .SupportsMinimize(false);
@@ -2973,6 +3031,7 @@ void FFaceCorrectionTimelineExtension::wordsChanged()
     {
         context.requestPreviewRebuild(true);
     }
+    refreshReviewRules.ExecuteIfBound();
 }
 
 bool FFaceCorrectionTimelineExtension::convertText(
@@ -3092,36 +3151,93 @@ void FFaceCorrectionTimelineExtension::openReview(
         return;
     }
 
-    const TSharedRef<SWindow> window = SNew(SWindow)
+    const TSharedRef<SWindow> window = SNew(SFaceCorrectionDialog)
         .Title(FText::FromString(TEXT("Review Phonemes and Visemes")))
+        .IsTopmostWindow(true)
         .ClientSize(FVector2D(760.0f, 520.0f))
         .SupportsMaximize(false)
         .SupportsMinimize(false);
     activeWindow = window;
     const TWeakPtr<FFaceCorrectionTimelineExtension> weak = SharedThis(this);
     const TWeakPtr<SWindow> weakWindow = window;
-    window->SetContent(
-        SNew(SFaceCorrectionReviewWidget)
+    const FGuid wordId = words.IsValidIndex(wordIndex) ? words[wordIndex].blockId : FGuid();
+    const auto findReviewedWord = [wordId](const FFaceCorrectionTimelineExtension& extension)
+    {
+        return wordId.IsValid() ? extension.words.IndexOfByPredicate(
+            [wordId](const FFaceCorrectionWordBlock& word) { return word.blockId == wordId; }) : INDEX_NONE;
+    };
+    const TSharedRef<SFaceCorrectionReviewWidget> review = SNew(SFaceCorrectionReviewWidget)
         .Items(MoveTemp(items))
         .VisemeIds(config->getVisemeIds())
         .PhonemeText(phonemeText)
         .SelectedDuration(duration)
         .OwnerWindow(weakWindow)
+        .DescribeRules(
+            [weak, findReviewedWord](const TArray<FFaceCorrectionReviewItem>& reviewedItems)
+            {
+                const TSharedPtr<FFaceCorrectionTimelineExtension> pinned = weak.Pin();
+                if (!pinned || !pinned->config.IsValid())
+                {
+                    return TArray<FText>();
+                }
+                const UFaceCorrectionRuleSet* ruleSet = pinned->config->mouthingRuleSet.LoadSynchronous();
+                if (ruleSet == nullptr)
+                {
+                    return TArray<FText>();
+                }
+                const int32 currentIndex = findReviewedWord(*pinned);
+                const FFaceCorrectionWordBlock* existing = pinned->words.IsValidIndex(currentIndex)
+                    ? &pinned->words[currentIndex] : nullptr;
+                FFaceCorrectionWordBlock draft;
+                if (existing != nullptr)
+                {
+                    draft.appliedRuleIds = existing->appliedRuleIds;
+                    draft.disabledDefaultRuleIds = existing->disabledDefaultRuleIds;
+                }
+                draft.visemes.Reserve(reviewedItems.Num());
+                for (const FFaceCorrectionReviewItem& item : reviewedItems)
+                {
+                    FFaceCorrectionVisemeBlock& viseme = draft.visemes.AddDefaulted_GetRef();
+                    if (existing != nullptr && item.blockId.IsValid())
+                    {
+                        if (const FFaceCorrectionVisemeBlock* previous = existing->visemes.FindByPredicate(
+                            [&item](const FFaceCorrectionVisemeBlock& block) { return block.blockId == item.blockId; }))
+                        {
+                            viseme.appliedRuleIds = previous->appliedRuleIds;
+                            viseme.disabledDefaultRuleIds = previous->disabledDefaultRuleIds;
+                        }
+                    }
+                    viseme.sourcePhoneme = item.phoneme.TrimStartAndEnd();
+                    if (viseme.sourcePhoneme.IsEmpty())
+                    {
+                        viseme.sourcePhoneme = TEXT("manual");
+                    }
+                    viseme.visemeId = item.visemeId;
+                }
+                return FFaceCorrectionPreviewBuilder::describeMatchingRules(ruleSet, draft);
+            })
         .OnContinue(
-            [weak, text, phonemeText, startFrame, wordIndex, duration](
+            [weak, text, phonemeText, startFrame, wordId, duration, findReviewedWord](
                 const TArray<FFaceCorrectionReviewItem>& reviewedItems)
             {
                 if (const TSharedPtr<FFaceCorrectionTimelineExtension> pinned = weak.Pin())
                 {
+                    const int32 currentIndex = findReviewedWord(*pinned);
+                    if (wordId.IsValid() && currentIndex == INDEX_NONE)
+                    {
+                        return;
+                    }
                     pinned->commitReview(
                         text,
                         phonemeText,
                         reviewedItems,
                         startFrame,
-                        wordIndex,
+                        currentIndex,
                         duration);
                 }
-            }));
+            });
+    window->SetContent(review);
+    refreshReviewRules = FSimpleDelegate::CreateSP(review, &SFaceCorrectionReviewWidget::refreshRuleIndicators);
     window->SetOnWindowClosed(FOnWindowClosed::CreateLambda(
         [weak, weakWindow](const TSharedRef<SWindow>&)
         {
@@ -3129,6 +3245,7 @@ void FFaceCorrectionTimelineExtension::openReview(
                 pinned.IsValid() && pinned->activeWindow.Pin() == weakWindow.Pin())
             {
                 pinned->activeWindow.Reset();
+                pinned->refreshReviewRules.Unbind();
             }
         }));
     FSlateApplication::Get().AddWindow(window);

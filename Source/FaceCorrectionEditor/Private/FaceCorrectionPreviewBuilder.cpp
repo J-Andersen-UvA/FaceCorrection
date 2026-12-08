@@ -302,6 +302,25 @@ FTransform evaluateJawTarget(
 }
 }
 
+TArray<FText> FFaceCorrectionPreviewBuilder::describeMatchingRules(
+    const UFaceCorrectionRuleSet* ruleSet,
+    const FFaceCorrectionWordBlock& word)
+{
+    TArray<FText> descriptions;
+    descriptions.Reserve(word.visemes.Num());
+    for (int32 index = 0; index < word.visemes.Num(); ++index)
+    {
+        TArray<FText> names;
+        for (const FFaceCorrectionRuleDefinition* rule : matchingRules(ruleSet, word, index))
+        {
+            names.Add(rule->displayName.IsEmpty()
+                ? FText::FromString(TEXT("Unnamed rule")) : rule->displayName);
+        }
+        descriptions.Add(FText::Join(FText::FromString(TEXT("\n")), names));
+    }
+    return descriptions;
+}
+
 bool FFaceCorrectionTongueGesture::coversMouthFrame(const double frame) const
 {
     return frame >= mouthStartFrame && frame <= mouthEndFrame;

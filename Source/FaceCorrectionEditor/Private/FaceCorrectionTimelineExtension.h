@@ -95,6 +95,7 @@ private:
     TWeakPtr<SWindow> rulesWindow;
     TWeakObjectPtr<UAnimSequenceBase> activeAnimation;
     FDelegateHandle ruleSetChangedHandle;
+    FSimpleDelegate refreshReviewRules;
     int32 selectedWordIndex = INDEX_NONE;
 };
 
