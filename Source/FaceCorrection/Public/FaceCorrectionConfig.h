@@ -21,6 +21,10 @@ struct FACECORRECTION_API FFaceCorrectionVisemeDefinition
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mouth Correction")
     TMap<FName, TSoftObjectPtr<UAnimSequence>> alternativeAnimations;
 
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mouth Correction",
+        meta = (DisplayName = "L Tongue Targets", ToolTip = "Tongue blendshape values at the peak of /l/ when the mouth is in this pose. Include these channels in Apply To Blendshapes."))
+    TMap<FName, float> lTongueTargets;
+
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mouth Correction", meta = (ClampMin = "1"))
     int32 defaultDurationFrames = 4;
 

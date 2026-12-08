@@ -1,14 +1,32 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "FaceCorrectionTypes.h"
 
 class UAnimSequence;
 class UFaceCorrectionConfig;
-struct FFaceCorrectionWordBlock;
+struct FFaceCorrectionTongueGesture
+{
+    int32 visemeIndex = INDEX_NONE;
+    int32 previousVisemeIndex = INDEX_NONE;
+    int32 nextVisemeIndex = INDEX_NONE;
+    int32 mouthStartFrame = 0;
+    int32 mouthEndFrame = 0;
+    FFaceCorrectionTongueTiming timing;
+    TMap<FName, float> targets;
+
+    bool coversMouthFrame(double frame) const;
+    float evaluateMouthAlpha(double frame) const;
+    float evaluateTongueWeight(double frame) const;
+};
 
 class FFaceCorrectionPreviewBuilder
 {
 public:
+    static TArray<FFaceCorrectionTongueGesture> buildTongueGestures(
+        const UFaceCorrectionConfig& config,
+        const FFaceCorrectionWordBlock& word);
+
     static UAnimSequence* apply(
         UAnimSequence& source,
         const UFaceCorrectionConfig& config,

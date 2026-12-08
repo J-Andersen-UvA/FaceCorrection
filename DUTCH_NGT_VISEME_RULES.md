@@ -104,13 +104,14 @@ We define a mapping from every phoneme to a viseme pose. In other words:
 
 ### Rule 9: Generate tongue motion from `avatarMouthing`
 
-We generate tongue motion after constructing `avatarMouthing`. The `/l/` block relies on its neighbours. We select the relevant neighbouring block and include its name in the name of the `l` block. In other words:
+The surrounding visible visemes drive the jaw and lips across `/l/`. The `/l/` block adds a separate tongue gesture, with editable lift, peak and release frames. The gesture may extend into neighbouring visemes within the word’s blend range.
 
-```csharp
-/lamp/ → LA-A-M-P
-```
+1. In the Mouth Correction config, include the avatar’s tongue blendshape channels in `Apply To Blendshapes`.
+2. In `Visemes`, expand a neighbouring pose such as `ih` or `aa`. In `L Tongue Targets`, add each tongue blendshape name and the weight that puts the tongue tip near the roof with the mouth in that pose. An entry on the `l` viseme can serve as a fallback.
+3. Use an enabled **L tongue** rule in `FaceCorrectionRuleSet`. Set **Stage** to `Procedural Motion`, **Current Phoneme** to `l`, and the action to `Add Procedural Motion` with `tongueFromNeighbours` as its output value.
+4. Insert `lila`, then right-click its second `l` block and choose **Block Mouthing Rules → Add Rule → L tongue**. A dashed curve shows the tongue gesture. Drag the three diamonds to set lift, peak and release.
 
-Here `LA` uses the `A` mouthing with an exaggerated `/l/` tongue motion towards the front teeth.
+For `lila`, try putting the peak while the mouth still looks like `ie`, then set the release around the time the mouth reaches `aa`. For `plaag`, try the peak later, near the open `aa` pose. Jaw and lip timing follows the mouth blend while the tongue handles set the timing of the tongue gesture.
 
 ### Rule 10: `/t/` and `/d/` have a plosive release
 

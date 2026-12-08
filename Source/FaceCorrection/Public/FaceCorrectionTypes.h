@@ -39,6 +39,21 @@ enum class EFaceCorrectionTransitionType : uint8
     HoldThenRelease
 };
 
+USTRUCT()
+struct FACECORRECTION_API FFaceCorrectionTongueTiming
+{
+    GENERATED_BODY()
+
+    UPROPERTY()
+    int32 liftFrame = INDEX_NONE;
+
+    UPROPERTY()
+    int32 peakFrame = INDEX_NONE;
+
+    UPROPERTY()
+    int32 releaseFrame = INDEX_NONE;
+};
+
 USTRUCT(BlueprintType)
 struct FACECORRECTION_API FFaceCorrectionVisemeBlock
 {
@@ -69,6 +84,9 @@ struct FACECORRECTION_API FFaceCorrectionVisemeBlock
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mouth Correction")
     TArray<FGuid> appliedRuleIds;
+
+    UPROPERTY()
+    FFaceCorrectionTongueTiming lTongueTiming;
 
     bool isValid() const;
     bool isNull(FName nullVisemeId) const;

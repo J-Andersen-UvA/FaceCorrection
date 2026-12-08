@@ -53,6 +53,7 @@ constexpr float influenceGraphMiddle = 108.0f;
 constexpr float influenceGraphBottom = 130.0f;
 constexpr float transitionHandleCenterY = 141.0f;
 constexpr int32 influenceCurveSamples = 48;
+constexpr FLinearColor tongueCurveColor(0.27f, 0.94f, 0.72f, 1.0f);
 
 bool isModifier(const TCHAR character)
 {
@@ -120,12 +121,23 @@ void paintTriangle(
 
 float evaluateVisemeInfluence(
     const FFaceCorrectionWordBlock& word,
+    const TArray<FFaceCorrectionTongueGesture>& tongueGestures,
     const int32 visemeIndex,
     const double frame)
 {
     if (!word.visemes.IsValidIndex(visemeIndex))
     {
         return 0.0f;
+    }
+    for (const FFaceCorrectionTongueGesture& gesture : tongueGestures)
+    {
+        if (gesture.coversMouthFrame(frame))
+        {
+            const float alpha = gesture.evaluateMouthAlpha(frame);
+            const float previousWeight = gesture.previousVisemeIndex == visemeIndex ? 1.0f - alpha : 0.0f;
+            const float nextWeight = gesture.nextVisemeIndex == visemeIndex ? alpha : 0.0f;
+            return (previousWeight + nextWeight) * word.evaluateWeight(frame);
+        }
     }
 
     float localWeight = 0.0f;
@@ -836,6 +848,7 @@ public:
                 continue;
             }
 
+            const auto tongueGestures = getTongueGestures(*extension, word);
             drawBox(
                 1,
                 blendLeft,
@@ -861,12 +874,20 @@ public:
                 visemeIndex < word.visemes.Num();
                 ++visemeIndex)
             {
-                const double curveStart = visemeIndex == 0
+                double curveStart = visemeIndex == 0
                     ? word.blendStartFrame
                     : word.transitions[visemeIndex - 1].blendStartFrame;
-                const double curveEnd = visemeIndex == word.visemes.Num() - 1
+                double curveEnd = visemeIndex == word.visemes.Num() - 1
                     ? word.blendEndFrame
                     : word.transitions[visemeIndex].blendEndFrame;
+                for (const FFaceCorrectionTongueGesture& gesture : tongueGestures)
+                {
+                    if (gesture.previousVisemeIndex == visemeIndex || gesture.nextVisemeIndex == visemeIndex)
+                    {
+                        curveStart = FMath::Min(curveStart, static_cast<double>(gesture.mouthStartFrame));
+                        curveEnd = FMath::Max(curveEnd, static_cast<double>(gesture.mouthEndFrame));
+                    }
+                }
                 TArray<FVector2D> curvePoints;
                 curvePoints.Reserve(influenceCurveSamples + 1);
                 for (int32 sampleIndex = 0;
@@ -878,6 +899,7 @@ public:
                     const double frame = FMath::Lerp(curveStart, curveEnd, alpha);
                     const float influence = evaluateVisemeInfluence(
                         word,
+                        tongueGestures,
                         visemeIndex,
                         frame);
                     curvePoints.Add(FVector2D(
@@ -898,6 +920,13 @@ public:
                     curveColor,
                     true,
                     2.5f);
+            }
+
+            for (const FFaceCorrectionTongueGesture& gesture : tongueGestures)
+            {
+                drawTongueGesture(
+                    gesture, showTongueHandles(word, gesture, tongueGestures.Num()),
+                    wordIndex, timeline, geometry, *brush, elements, layer);
             }
 
             const bool wordBlendStartHovered =
@@ -1062,6 +1091,7 @@ public:
             {
                 return FReply::Unhandled();
             }
+            selectTongueViseme(*extension, hit);
             extension->selectWord(hit.wordIndex);
             const TWeakPtr<FFaceCorrectionTimelineExtension> weakOwner = owner;
             FMenuBuilder menu(true, nullptr);
@@ -1165,6 +1195,7 @@ public:
             return FReply::Handled().CaptureMouse(SharedThis(this));
         }
 
+        selectTongueViseme(*extension, hit);
         extension->selectWord(hit.wordIndex);
         if (hit.handle == EHandle::SelectOnly)
         {
@@ -1172,6 +1203,18 @@ public:
         }
         drag = hit;
         originalWord = extension->getWords()[hit.wordIndex];
+        if (hit.handle == EHandle::TongueLift || hit.handle == EHandle::TonguePeak ||
+            hit.handle == EHandle::TongueRelease)
+        {
+            for (const FFaceCorrectionTongueGesture& gesture : getTongueGestures(*extension, originalWord))
+            {
+                if (gesture.visemeIndex == hit.visemeIndex)
+                {
+                    originalWord.visemes[hit.visemeIndex].lTongueTiming = gesture.timing;
+                    break;
+                }
+            }
+        }
         draftWord = originalWord;
         dragFrame = getDragFrame(extension->getContext(), local.X);
         return FReply::Handled().CaptureMouse(SharedThis(this));
@@ -1317,7 +1360,10 @@ private:
         BlendEnd,
         VisemeBoundary,
         TransitionStart,
-        TransitionEnd
+        TransitionEnd,
+        TongueLift,
+        TonguePeak,
+        TongueRelease
     };
 
     struct FHit
@@ -1326,6 +1372,117 @@ private:
         int32 visemeIndex = INDEX_NONE;
         EHandle handle = EHandle::WordMove;
     };
+
+    static TArray<FFaceCorrectionTongueGesture> getTongueGestures(
+        const FFaceCorrectionTimelineExtension& extension,
+        const FFaceCorrectionWordBlock& word)
+    {
+        const UFaceCorrectionConfig* config = extension.getConfig();
+        return config ? FFaceCorrectionPreviewBuilder::buildTongueGestures(*config, word)
+                      : TArray<FFaceCorrectionTongueGesture>();
+    }
+
+    void selectTongueViseme(const FFaceCorrectionTimelineExtension& extension, const FHit& hit)
+    {
+        if (hit.handle == EHandle::WordMove || hit.handle == EHandle::SelectOnly)
+        {
+            const auto& visemes = extension.getWords()[hit.wordIndex].visemes;
+            selectedTongueVisemeId = visemes.IsValidIndex(hit.visemeIndex)
+                ? visemes[hit.visemeIndex].blockId : FGuid();
+        }
+    }
+
+    bool showTongueHandles(
+        const FFaceCorrectionWordBlock& word,
+        const FFaceCorrectionTongueGesture& gesture,
+        const int32 gestureCount) const
+    {
+        return gestureCount == 1 || word.visemes[gesture.visemeIndex].blockId == selectedTongueVisemeId;
+    }
+
+    static FVector2D getTongueHandleCenter(
+        const FFaceCorrectionTongueGesture& gesture,
+        const EHandle handle,
+        const FHandposeTimelineExtensionContext& timeline)
+    {
+        switch (handle)
+        {
+        case EHandle::TongueLift:
+            return {timeline.getOffsetAtFrame(gesture.timing.liftFrame), influenceGraphBottom};
+        case EHandle::TonguePeak:
+            return {timeline.getOffsetAtFrame(gesture.timing.peakFrame), influenceGraphTop};
+        default:
+            return {timeline.getOffsetAtFrame(gesture.timing.releaseFrame), influenceGraphBottom};
+        }
+    }
+
+    void drawTongueGesture(
+        const FFaceCorrectionTongueGesture& gesture,
+        const bool showHandles,
+        const int32 wordIndex,
+        const FHandposeTimelineExtensionContext& timeline,
+        const FGeometry& geometry,
+        const FSlateBrush& brush,
+        FSlateWindowElementList& elements,
+        const int32 layer) const
+    {
+        TArray<FVector2f> curve;
+        const auto addRamp = [&curve, &gesture, &timeline](const int32 from, const int32 to)
+        {
+            if (from >= to)
+            {
+                return;
+            }
+            for (int32 sample = curve.IsEmpty() ? 0 : 1; sample <= influenceCurveSamples / 2; ++sample)
+            {
+                const double frame = FMath::Lerp(
+                    static_cast<double>(from), static_cast<double>(to),
+                    static_cast<double>(sample) / (influenceCurveSamples / 2));
+                curve.Emplace(timeline.getOffsetAtFrame(frame),
+                    FMath::Lerp(influenceGraphBottom, influenceGraphTop, gesture.evaluateTongueWeight(frame)));
+            }
+        };
+        addRamp(gesture.timing.liftFrame, gesture.timing.peakFrame);
+        addRamp(gesture.timing.peakFrame, gesture.timing.releaseFrame);
+        if (curve.Num() >= 2)
+        {
+            FSlateDrawElement::MakeDashedLines(elements, layer + 5, geometry.ToPaintGeometry(),
+                MoveTemp(curve), ESlateDrawEffect::None, tongueCurveColor, 2.0f, 5.0f);
+        }
+
+        if (!showHandles)
+        {
+            return;
+        }
+        for (const EHandle handle : {EHandle::TongueLift, EHandle::TonguePeak, EHandle::TongueRelease})
+        {
+            const FVector2D center = getTongueHandleCenter(gesture, handle, timeline);
+            const bool highlighted =
+                (hover.wordIndex == wordIndex && hover.visemeIndex == gesture.visemeIndex && hover.handle == handle) ||
+                (drag.wordIndex == wordIndex && drag.visemeIndex == gesture.visemeIndex && drag.handle == handle);
+            const double radius = highlighted ? 7.0 : 5.0;
+            const FLinearColor color = highlighted ? FLinearColor::White : tongueCurveColor;
+            const FVector2D left = center - FVector2D(radius, 0.0);
+            const FVector2D right = center + FVector2D(radius, 0.0);
+            paintTriangle(left, center - FVector2D(0.0, radius), right,
+                geometry, color, brush, elements, layer + 6);
+            paintTriangle(left, right, center + FVector2D(0.0, radius),
+                geometry, color, brush, elements, layer + 6);
+            if (highlighted)
+            {
+                const TCHAR* label = handle == EHandle::TongueLift ? TEXT("Tongue lift")
+                    : handle == EHandle::TonguePeak ? TEXT("Tongue peak") : TEXT("Tongue release");
+                const double labelX = FMath::Clamp(
+                    center.X + 8.0, 0.0, FMath::Max(0.0, geometry.GetLocalSize().X - 100.0));
+                FSlateDrawElement::MakeText(elements, layer + 8,
+                    geometry.ToPaintGeometry(
+                        FVector2f(100.0f, 16.0f),
+                        FSlateLayoutTransform(FVector2f(labelX, center.Y - 15.0))),
+                    FText::FromString(label), FAppStyle::GetFontStyle(TEXT("SmallFont")),
+                    ESlateDrawEffect::None, FLinearColor::White);
+            }
+        }
+    }
 
     FHit hitTest(const FVector2D local) const
     {
@@ -1343,6 +1500,34 @@ private:
             {
                 const bool selected =
                     extension->getSelectedWordIndex() == wordIndex;
+                if (selected && local.Y >= influenceGraphTop - 8.0f &&
+                    local.Y <= influenceGraphBottom + 8.0f)
+                {
+                    const auto tongueGestures = getTongueGestures(*extension, word);
+                    double bestDistance = 64.0;
+                    FHit tongueHit;
+                    for (const FFaceCorrectionTongueGesture& gesture : tongueGestures)
+                    {
+                        if (!showTongueHandles(word, gesture, tongueGestures.Num()))
+                        {
+                            continue;
+                        }
+                        for (const EHandle handle : {EHandle::TongueLift, EHandle::TonguePeak, EHandle::TongueRelease})
+                        {
+                            const double distance = FVector2D::DistSquared(
+                                local, getTongueHandleCenter(gesture, handle, timeline));
+                            if (distance < bestDistance)
+                            {
+                                bestDistance = distance;
+                                tongueHit = {wordIndex, gesture.visemeIndex, handle};
+                            }
+                        }
+                    }
+                    if (tongueHit.wordIndex != INDEX_NONE)
+                    {
+                        return tongueHit;
+                    }
+                }
                 const float blendLeft = timeline.getOffsetAtFrame(word.blendStartFrame);
                 const float wordLeft = timeline.getOffsetAtFrame(word.startFrame);
                 const float wordRight = timeline.getOffsetAtFrame(word.endFrame + 1);
@@ -1550,6 +1735,12 @@ private:
             {
                 viseme.startFrame += clampedDelta;
                 viseme.endFrame += clampedDelta;
+                if (viseme.lTongueTiming.liftFrame != INDEX_NONE)
+                {
+                    viseme.lTongueTiming.liftFrame += clampedDelta;
+                    viseme.lTongueTiming.peakFrame += clampedDelta;
+                    viseme.lTongueTiming.releaseFrame += clampedDelta;
+                }
             }
             for (FFaceCorrectionVisemeTransition& transition : draftWord.transitions)
             {
@@ -1616,6 +1807,28 @@ private:
                 originalWord.endFrame,
                 extension->getContext().lastFrame);
             break;
+        case EHandle::TongueLift:
+        case EHandle::TonguePeak:
+        case EHandle::TongueRelease:
+        {
+            FFaceCorrectionTongueTiming& timing = draftWord.visemes[drag.visemeIndex].lTongueTiming;
+            if (drag.handle == EHandle::TongueLift)
+            {
+                timing.liftFrame = FMath::Clamp(
+                    timing.liftFrame + delta, draftWord.blendStartFrame, timing.peakFrame);
+            }
+            else if (drag.handle == EHandle::TonguePeak)
+            {
+                timing.peakFrame = FMath::Clamp(
+                    timing.peakFrame + delta, timing.liftFrame, timing.releaseFrame);
+            }
+            else
+            {
+                timing.releaseFrame = FMath::Clamp(
+                    timing.releaseFrame + delta, timing.peakFrame, draftWord.blendEndFrame);
+            }
+            break;
+        }
         case EHandle::VisemeBoundary:
         case EHandle::TransitionStart:
         case EHandle::TransitionEnd:
@@ -1689,6 +1902,7 @@ private:
     }
 
     TWeakPtr<FFaceCorrectionTimelineExtension> owner;
+    FGuid selectedTongueVisemeId;
     TWeakObjectPtr<UObject> activityModel;
     TArray<FName> activityCurveNames;
     TArray<TRange<int32>> lowActivityRanges;
@@ -2118,10 +2332,43 @@ void FFaceCorrectionTimelineExtension::insertWordAtFrame(
     activeWindow = window;
     const TWeakPtr<FFaceCorrectionTimelineExtension> weak = SharedThis(this);
     const TWeakPtr<SWindow> weakWindow = window;
-    const TSharedRef<SEditableTextBox> textBox = SNew(SEditableTextBox)
-        .HintText(FText::FromString(TEXT("Dutch word or phrase")));
     const TSharedRef<STextBlock> errorText = SNew(STextBlock)
         .AutoWrapText(true);
+    const auto convert = [weak, weakWindow, errorText, frame, duration](const FText& input)
+    {
+        const TSharedPtr<FFaceCorrectionTimelineExtension> pinned = weak.Pin();
+        const TSharedPtr<SWindow> currentWindow = weakWindow.Pin();
+        if (!pinned || !currentWindow || pinned->activeWindow.Pin() != currentWindow)
+        {
+            return FReply::Handled();
+        }
+
+        const FString text = input.ToString().TrimStartAndEnd();
+        FString phonemeText;
+        FString error;
+        TArray<FFaceCorrectionReviewItem> items;
+        if (text.IsEmpty() || !pinned->convertText(text, phonemeText, items, error))
+        {
+            errorText->SetText(FText::FromString(
+                text.IsEmpty() ? TEXT("Enter a Dutch word or phrase.") : error));
+            return FReply::Handled();
+        }
+
+        pinned->activeWindow.Reset();
+        currentWindow->RequestDestroyWindow();
+        pinned->openReview(text, phonemeText, MoveTemp(items), frame, INDEX_NONE, duration);
+        return FReply::Handled();
+    };
+    const TSharedRef<SEditableTextBox> textBox = SNew(SEditableTextBox)
+        .HintText(FText::FromString(TEXT("Dutch word or phrase")))
+        .ClearKeyboardFocusOnCommit(false)
+        .OnTextCommitted_Lambda([convert](const FText& text, const ETextCommit::Type commitType)
+        {
+            if (commitType == ETextCommit::OnEnter)
+            {
+                convert(text);
+            }
+        });
     window->SetContent(
         SNew(SVerticalBox)
         + SVerticalBox::Slot()
@@ -2144,37 +2391,9 @@ void FFaceCorrectionTimelineExtension::insertWordAtFrame(
             SNew(SButton)
             .Text(FText::FromString(TEXT("Convert to Phonemes")))
             .OnClicked_Lambda(
-                [weak, weakWindow, textBox, errorText, frame, duration]()
+                [convert, textBox]()
                 {
-                    const TSharedPtr<FFaceCorrectionTimelineExtension> pinned = weak.Pin();
-                    if (!pinned.IsValid())
-                    {
-                        return FReply::Handled();
-                    }
-                    const FString text = textBox->GetText().ToString().TrimStartAndEnd();
-                    FString phonemeText;
-                    FString error;
-                    TArray<FFaceCorrectionReviewItem> items;
-                    if (text.IsEmpty() ||
-                        !pinned->convertText(text, phonemeText, items, error))
-                    {
-                        errorText->SetText(FText::FromString(
-                            text.IsEmpty() ? TEXT("Enter a Dutch word or phrase.") : error));
-                        return FReply::Handled();
-                    }
-                    if (const TSharedPtr<SWindow> currentWindow = weakWindow.Pin())
-                    {
-                        currentWindow->RequestDestroyWindow();
-                    }
-                    pinned->activeWindow.Reset();
-                    pinned->openReview(
-                        text,
-                        phonemeText,
-                        MoveTemp(items),
-                        frame,
-                        INDEX_NONE,
-                        duration);
-                    return FReply::Handled();
+                    return convert(textBox->GetText());
                 })
         ]);
     window->SetWidgetToFocusOnActivate(textBox);
@@ -2512,7 +2731,7 @@ void FFaceCorrectionTimelineExtension::openRulesForBlock(
         [
             SNew(STextBlock)
             .Text(FText::FromString(
-                TEXT("Animation variant rules take effect in the preview when their conditions match. Assign a rule to the word to check all its visemes, or to one viseme to check only that block.")))
+                TEXT("Animation variant and L tongue rules take effect in the preview when their conditions match. Assign a rule to the word to check all its visemes, or to one viseme to check only that block.")))
             .ColorAndOpacity(FSlateColor::UseSubduedForeground())
             .AutoWrapText(true)
         ]
