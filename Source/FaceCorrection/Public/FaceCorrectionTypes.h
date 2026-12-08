@@ -39,6 +39,16 @@ enum class EFaceCorrectionTransitionType : uint8
     HoldThenRelease
 };
 
+UENUM(BlueprintType)
+enum class EFaceCorrectionWordBlendCurve : uint8
+{
+    CubicEaseInOut UMETA(DisplayName = "Cubic Ease In-Out"),
+    SmoothStep UMETA(DisplayName = "SmoothStep"),
+    Linear,
+    EaseIn UMETA(DisplayName = "Ease In (Slow Start)"),
+    EaseOut UMETA(DisplayName = "Ease Out (Slow Finish)")
+};
+
 USTRUCT()
 struct FACECORRECTION_API FFaceCorrectionTongueTiming
 {
@@ -159,7 +169,10 @@ struct FACECORRECTION_API FFaceCorrectionWordBlock
     TArray<FGuid> disabledDefaultRuleIds;
 
     bool isValid() const;
-    float evaluateWeight(double frame) const;
+    float evaluateWeight(
+        double frame,
+        EFaceCorrectionWordBlendCurve blendIn = EFaceCorrectionWordBlendCurve::CubicEaseInOut,
+        EFaceCorrectionWordBlendCurve blendOut = EFaceCorrectionWordBlendCurve::CubicEaseInOut) const;
 };
 
 USTRUCT(BlueprintType)

@@ -60,7 +60,7 @@ private:
     };
 
     FBlockRuleIds findBlockRuleIds(FGuid wordId, FGuid visemeId);
-    void onRuleSetChanged(UObject* object, FPropertyChangedEvent& event);
+    void onAssetPropertyChanged(UObject* object, FPropertyChangedEvent& event);
     void openSettings();
     void restoreConfig();
     void setConfig(UFaceCorrectionConfig* newConfig);
@@ -94,7 +94,7 @@ private:
     TWeakPtr<SWindow> settingsWindow;
     TWeakPtr<SWindow> rulesWindow;
     TWeakObjectPtr<UAnimSequenceBase> activeAnimation;
-    FDelegateHandle ruleSetChangedHandle;
+    FDelegateHandle assetPropertyChangedHandle;
     FSimpleDelegate refreshReviewRules;
     int32 selectedWordIndex = INDEX_NONE;
 };

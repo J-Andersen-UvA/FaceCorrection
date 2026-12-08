@@ -19,6 +19,7 @@
 #include "Rendering/DrawElements.h"
 #include "Styling/AppStyle.h"
 #include "UObject/UObjectGlobals.h"
+#include "UObject/UnrealType.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SComboButton.h"
 #include "Widgets/Input/SCheckBox.h"
@@ -125,7 +126,8 @@ float evaluateVisemeInfluence(
     const FFaceCorrectionWordBlock& word,
     const TArray<FFaceCorrectionTongueGesture>& tongueGestures,
     const int32 visemeIndex,
-    const double frame)
+    const double frame,
+    const float wordWeight)
 {
     if (!word.visemes.IsValidIndex(visemeIndex))
     {
@@ -138,7 +140,7 @@ float evaluateVisemeInfluence(
             const float alpha = gesture.evaluateMouthAlpha(frame);
             const float previousWeight = gesture.previousVisemeIndex == visemeIndex ? 1.0f - alpha : 0.0f;
             const float nextWeight = gesture.nextVisemeIndex == visemeIndex ? alpha : 0.0f;
-            return (previousWeight + nextWeight) * word.evaluateWeight(frame);
+            return (previousWeight + nextWeight) * wordWeight;
         }
     }
 
@@ -185,7 +187,7 @@ float evaluateVisemeInfluence(
                 : 0.0f;
         }
     }
-    return localWeight * word.evaluateWeight(frame);
+    return localWeight * wordWeight;
 }
 
 class FFaceCorrectionReviewDragOperation final : public FDecoratedDragDropOp
@@ -790,9 +792,10 @@ public:
             timeline.getTotalWidth() - trimEndX,
             faceLanePaintHeight,
             FLinearColor(0.025f, 0.025f, 0.025f, 0.82f));
-        const auto getVisemeColor = [extension](const FFaceCorrectionVisemeBlock& viseme)
+        const UFaceCorrectionConfig* config = extension->getConfig();
+        const auto getVisemeColor = [config](const FFaceCorrectionVisemeBlock& viseme)
         {
-            if (const UFaceCorrectionConfig* config = extension->getConfig())
+            if (config != nullptr)
             {
                 if (viseme.visemeId == config->nullVisemeId)
                 {
@@ -949,11 +952,15 @@ public:
                     const double alpha =
                         static_cast<double>(sampleIndex) / influenceCurveSamples;
                     const double frame = FMath::Lerp(curveStart, curveEnd, alpha);
+                    const float wordWeight = config != nullptr
+                        ? word.evaluateWeight(frame, config->wordBlendInCurve, config->wordBlendOutCurve)
+                        : word.evaluateWeight(frame);
                     const float influence = evaluateVisemeInfluence(
                         word,
                         tongueGestures,
                         visemeIndex,
-                        frame);
+                        frame,
+                        wordWeight);
                     curvePoints.Add(FVector2D(
                         timeline.getOffsetAtFrame(frame),
                         FMath::Lerp(
@@ -2019,18 +2026,33 @@ private:
 FFaceCorrectionTimelineExtension::FFaceCorrectionTimelineExtension()
 {
     restoreConfig();
-    ruleSetChangedHandle = FCoreUObjectDelegates::OnObjectPropertyChanged.AddRaw(
-        this, &FFaceCorrectionTimelineExtension::onRuleSetChanged);
+    assetPropertyChangedHandle = FCoreUObjectDelegates::OnObjectPropertyChanged.AddRaw(
+        this, &FFaceCorrectionTimelineExtension::onAssetPropertyChanged);
 }
 
 FFaceCorrectionTimelineExtension::~FFaceCorrectionTimelineExtension()
 {
-    FCoreUObjectDelegates::OnObjectPropertyChanged.Remove(ruleSetChangedHandle);
+    FCoreUObjectDelegates::OnObjectPropertyChanged.Remove(assetPropertyChangedHandle);
 }
 
-void FFaceCorrectionTimelineExtension::onRuleSetChanged(UObject* object, FPropertyChangedEvent&)
+void FFaceCorrectionTimelineExtension::onAssetPropertyChanged(UObject* object, FPropertyChangedEvent& event)
 {
-    if (config.IsValid() && object == config->mouthingRuleSet.Get())
+    if (!config.IsValid())
+    {
+        return;
+    }
+    if (object == config.Get())
+    {
+        const FName property = event.GetMemberPropertyName();
+        if (!words.IsEmpty() && (property.IsNone() ||
+            property == GET_MEMBER_NAME_CHECKED(UFaceCorrectionConfig, wordBlendInCurve) ||
+            property == GET_MEMBER_NAME_CHECKED(UFaceCorrectionConfig, wordBlendOutCurve)))
+        {
+            wordsChanged();
+        }
+        return;
+    }
+    if (object == config->mouthingRuleSet.Get())
     {
         if (const TSharedPtr<SWindow> window = rulesWindow.Pin())
         {

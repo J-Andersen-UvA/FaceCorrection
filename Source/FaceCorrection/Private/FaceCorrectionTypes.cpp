@@ -74,12 +74,25 @@ FFaceCorrectionWordBlock::FFaceCorrectionWordBlock()
 
 namespace
 {
-float evaluateCubicInOut(const float alpha)
+float evaluateWordBlendCurve(const EFaceCorrectionWordBlendCurve curve, const float alpha)
 {
     const float clampedAlpha = FMath::Clamp(alpha, 0.0f, 1.0f);
-    return clampedAlpha < 0.5f
-        ? 4.0f * clampedAlpha * clampedAlpha * clampedAlpha
-        : 1.0f - FMath::Pow(-2.0f * clampedAlpha + 2.0f, 3.0f) * 0.5f;
+    switch (curve)
+    {
+    case EFaceCorrectionWordBlendCurve::SmoothStep:
+        return FMath::SmoothStep(0.0f, 1.0f, clampedAlpha);
+    case EFaceCorrectionWordBlendCurve::Linear:
+        return clampedAlpha;
+    case EFaceCorrectionWordBlendCurve::EaseIn:
+        return clampedAlpha * clampedAlpha * clampedAlpha;
+    case EFaceCorrectionWordBlendCurve::EaseOut:
+        return 1.0f - FMath::Pow(1.0f - clampedAlpha, 3.0f);
+    case EFaceCorrectionWordBlendCurve::CubicEaseInOut:
+    default:
+        return clampedAlpha < 0.5f
+            ? 4.0f * clampedAlpha * clampedAlpha * clampedAlpha
+            : 1.0f - FMath::Pow(-2.0f * clampedAlpha + 2.0f, 3.0f) * 0.5f;
+    }
 }
 }
 
@@ -116,7 +129,10 @@ bool FFaceCorrectionWordBlock::isValid() const
     return true;
 }
 
-float FFaceCorrectionWordBlock::evaluateWeight(const double frame) const
+float FFaceCorrectionWordBlock::evaluateWeight(
+    const double frame,
+    const EFaceCorrectionWordBlendCurve blendIn,
+    const EFaceCorrectionWordBlendCurve blendOut) const
 {
     if (frame < blendStartFrame || frame > blendEndFrame)
     {
@@ -126,7 +142,7 @@ float FFaceCorrectionWordBlock::evaluateWeight(const double frame) const
     {
         const double duration = startFrame - blendStartFrame;
         return duration > 0.0
-            ? evaluateCubicInOut(static_cast<float>((frame - blendStartFrame) / duration))
+            ? evaluateWordBlendCurve(blendIn, static_cast<float>((frame - blendStartFrame) / duration))
             : 1.0f;
     }
     if (frame <= endFrame)
@@ -135,7 +151,7 @@ float FFaceCorrectionWordBlock::evaluateWeight(const double frame) const
     }
     const double duration = blendEndFrame - endFrame;
     return duration > 0.0
-        ? 1.0f - evaluateCubicInOut(static_cast<float>((frame - endFrame) / duration))
+        ? 1.0f - evaluateWordBlendCurve(blendOut, static_cast<float>((frame - endFrame) / duration))
         : 1.0f;
 }
 

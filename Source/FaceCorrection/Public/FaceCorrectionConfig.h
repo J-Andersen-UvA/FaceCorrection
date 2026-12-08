@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Engine/DataAsset.h"
+#include "FaceCorrectionTypes.h"
 #include "FaceCorrectionConfig.generated.h"
 
 class UAnimSequence;
@@ -89,6 +90,14 @@ public:
 
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Timeline", meta = (ClampMin = "0"))
     int32 defaultBlendOutFrames = 3;
+
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Timeline",
+        meta = (ToolTip = "How the correction fades in from the captured animation for every word using this config."))
+    EFaceCorrectionWordBlendCurve wordBlendInCurve = EFaceCorrectionWordBlendCurve::CubicEaseInOut;
+
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Timeline",
+        meta = (ToolTip = "How the correction fades out to the captured animation for every word using this config."))
+    EFaceCorrectionWordBlendCurve wordBlendOutCurve = EFaceCorrectionWordBlendCurve::CubicEaseInOut;
 
     UPROPERTY(BlueprintReadOnly, Category = "Timeline", meta = (DeprecatedProperty, DeprecationMessage = "Default viseme transitions now blend between viseme midpoints."))
     int32 defaultVisemeBlendFrames = 2;

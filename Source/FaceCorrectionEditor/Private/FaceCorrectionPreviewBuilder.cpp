@@ -674,9 +674,11 @@ UAnimSequence* FFaceCorrectionPreviewBuilder::apply(
                     }
                 }
                 targetValue = FMath::Lerp(targetValue, tongueTarget, tongueWeight);
+                const float wordWeight = word.evaluateWeight(
+                    frame, config.wordBlendInCurve, config.wordBlendOutCurve);
                 FRichCurveKey key(
                     static_cast<float>(frame / frameRate),
-                    FMath::Lerp(sourceValue, targetValue, word.evaluateWeight(frame)));
+                    FMath::Lerp(sourceValue, targetValue, wordWeight));
                 key.InterpMode = RCIM_Linear;
                 keys.Add(key);
             }
@@ -779,7 +781,7 @@ UAnimSequence* FFaceCorrectionPreviewBuilder::apply(
                 const FTransform blended = blendTransform(
                     current,
                     evaluateJawTarget(blend, poses),
-                    word.evaluateWeight(frame));
+                    word.evaluateWeight(frame, config.wordBlendInCurve, config.wordBlendOutCurve));
                 translations[frame] = blended.GetTranslation();
                 rotations[frame] = blended.GetRotation();
                 scales[frame] = blended.GetScale3D();
