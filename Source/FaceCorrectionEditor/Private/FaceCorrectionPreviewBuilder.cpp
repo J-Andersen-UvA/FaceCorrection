@@ -342,17 +342,18 @@ float FFaceCorrectionTongueGesture::evaluateTongueWeight(const double frame) con
     {
         return 0.0f;
     }
-    if (frame == timing.peakFrame)
-    {
-        return 1.0f;
-    }
     if (frame < timing.peakFrame)
     {
         return FMath::SmoothStep(
             static_cast<double>(timing.liftFrame), static_cast<double>(timing.peakFrame), frame);
     }
+    const int32 holdEndFrame = timing.getHoldEndFrame();
+    if (frame <= holdEndFrame)
+    {
+        return 1.0f;
+    }
     return 1.0f - FMath::SmoothStep(
-        static_cast<double>(timing.peakFrame), static_cast<double>(timing.releaseFrame), frame);
+        static_cast<double>(holdEndFrame), static_cast<double>(timing.releaseFrame), frame);
 }
 
 TArray<FFaceCorrectionTongueGesture> FFaceCorrectionPreviewBuilder::buildTongueGestures(
@@ -445,6 +446,11 @@ TArray<FFaceCorrectionTongueGesture> FFaceCorrectionPreviewBuilder::buildTongueG
             gesture.timing.releaseFrame, gesture.timing.liftFrame, word.blendEndFrame);
         gesture.timing.peakFrame = FMath::Clamp(
             gesture.timing.peakFrame, gesture.timing.liftFrame, gesture.timing.releaseFrame);
+        if (gesture.timing.holdEndFrame != INDEX_NONE)
+        {
+            gesture.timing.holdEndFrame = FMath::Clamp(gesture.timing.holdEndFrame,
+                gesture.timing.peakFrame, FMath::Max(gesture.timing.peakFrame, gesture.timing.releaseFrame - 1));
+        }
 
         const FFaceCorrectionVisemeDefinition* previousPose =
             config.findViseme(word.visemes[gesture.previousVisemeIndex].visemeId);

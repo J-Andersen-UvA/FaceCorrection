@@ -1162,6 +1162,11 @@ public:
             const TWeakPtr<FFaceCorrectionTimelineExtension> weakOwner = owner;
             FMenuBuilder menu(true, nullptr);
             if (hit.visemeIndex != INDEX_NONE &&
+                (hit.handle == EHandle::WordMove || isTongueHandle(hit.handle)))
+            {
+                addTongueHoldMenuEntry(menu, *extension, hit);
+            }
+            if (hit.visemeIndex != INDEX_NONE &&
                 (hit.handle == EHandle::VisemeBoundary ||
                     hit.handle == EHandle::TransitionStart ||
                     hit.handle == EHandle::TransitionEnd))
@@ -1269,8 +1274,7 @@ public:
         }
         drag = hit;
         originalWord = extension->getWords()[hit.wordIndex];
-        if (hit.handle == EHandle::TongueLift || hit.handle == EHandle::TonguePeak ||
-            hit.handle == EHandle::TongueRelease)
+        if (isTongueHandle(hit.handle))
         {
             for (const FFaceCorrectionTongueGesture& gesture : getTongueGestures(*extension, originalWord))
             {
@@ -1429,8 +1433,17 @@ private:
         TransitionEnd,
         TongueLift,
         TonguePeak,
+        TongueHoldEnd,
         TongueRelease
     };
+
+    static constexpr EHandle tongueHandles[] = {
+        EHandle::TongueLift, EHandle::TonguePeak, EHandle::TongueHoldEnd, EHandle::TongueRelease};
+
+    static bool isTongueHandle(const EHandle handle)
+    {
+        return handle >= EHandle::TongueLift && handle <= EHandle::TongueRelease;
+    }
 
     struct FHit
     {
@@ -1446,6 +1459,58 @@ private:
         const UFaceCorrectionConfig* config = extension.getConfig();
         return config ? FFaceCorrectionPreviewBuilder::buildTongueGestures(*config, word)
                       : TArray<FFaceCorrectionTongueGesture>();
+    }
+
+    void addTongueHoldMenuEntry(
+        FMenuBuilder& menu,
+        const FFaceCorrectionTimelineExtension& extension,
+        const FHit& hit) const
+    {
+        const FFaceCorrectionWordBlock& word = extension.getWords()[hit.wordIndex];
+        const auto gestures = getTongueGestures(extension, word);
+        const FFaceCorrectionTongueGesture* gesture = gestures.FindByPredicate(
+            [&hit](const FFaceCorrectionTongueGesture& candidate)
+            {
+                return candidate.visemeIndex == hit.visemeIndex;
+            });
+        if (gesture == nullptr)
+        {
+            return;
+        }
+
+        FFaceCorrectionTongueTiming timing = gesture->timing;
+        const bool removeHold = timing.holdEndFrame != INDEX_NONE;
+        const int32 fallFrames = timing.releaseFrame - timing.peakFrame;
+        const bool canEdit = removeHold || fallFrames >= 2;
+        timing.holdEndFrame = removeHold ? INDEX_NONE : timing.peakFrame + fallFrames / 2;
+        const FGuid wordId = word.blockId;
+        const FGuid visemeId = word.visemes[hit.visemeIndex].blockId;
+        menu.AddMenuEntry(
+            FText::FromString(removeHold ? TEXT("Remove Tongue Hold") : TEXT("Add Tongue Hold")),
+            FText::FromString(removeHold ? TEXT("Start lowering the tongue as soon as it reaches the peak.")
+                : canEdit ? TEXT("Hold the tongue at the peak until the new diamond.")
+                : TEXT("Move the release diamond at least two frames after the peak to make room for a hold.")),
+            FSlateIcon(),
+            FUIAction(
+                FExecuteAction::CreateLambda([weakOwner = owner, wordId, visemeId, timing]()
+                {
+                    if (const TSharedPtr<FFaceCorrectionTimelineExtension> pinned = weakOwner.Pin())
+                    {
+                        FFaceCorrectionWordBlock* currentWord = pinned->getWords().FindByPredicate(
+                            [wordId](const FFaceCorrectionWordBlock& block) { return block.blockId == wordId; });
+                        if (currentWord == nullptr)
+                        {
+                            return;
+                        }
+                        if (FFaceCorrectionVisemeBlock* viseme = currentWord->visemes.FindByPredicate(
+                                [visemeId](const FFaceCorrectionVisemeBlock& block) { return block.blockId == visemeId; }))
+                        {
+                            viseme->lTongueTiming = timing;
+                            pinned->wordsChanged();
+                        }
+                    }
+                }),
+                FCanExecuteAction::CreateLambda([canEdit]() { return canEdit; })));
     }
 
     static int32 getMouthBlendHandleVisemeIndex(
@@ -1509,6 +1574,8 @@ private:
             return {timeline.getOffsetAtFrame(gesture.timing.liftFrame), influenceGraphBottom};
         case EHandle::TonguePeak:
             return {timeline.getOffsetAtFrame(gesture.timing.peakFrame), influenceGraphTop};
+        case EHandle::TongueHoldEnd:
+            return {timeline.getOffsetAtFrame(gesture.timing.getHoldEndFrame()), influenceGraphTop};
         default:
             return {timeline.getOffsetAtFrame(gesture.timing.releaseFrame), influenceGraphBottom};
         }
@@ -1541,7 +1608,8 @@ private:
             }
         };
         addRamp(gesture.timing.liftFrame, gesture.timing.peakFrame);
-        addRamp(gesture.timing.peakFrame, gesture.timing.releaseFrame);
+        addRamp(gesture.timing.peakFrame, gesture.timing.getHoldEndFrame());
+        addRamp(gesture.timing.getHoldEndFrame(), gesture.timing.releaseFrame);
         if (curve.Num() >= 2)
         {
             FSlateDrawElement::MakeDashedLines(elements, layer + 5, geometry.ToPaintGeometry(),
@@ -1552,8 +1620,12 @@ private:
         {
             return;
         }
-        for (const EHandle handle : {EHandle::TongueLift, EHandle::TonguePeak, EHandle::TongueRelease})
+        for (const EHandle handle : tongueHandles)
         {
+            if (handle == EHandle::TongueHoldEnd && gesture.timing.getHoldEndFrame() == gesture.timing.peakFrame)
+            {
+                continue;
+            }
             const FVector2D center = getTongueHandleCenter(gesture, handle, timeline);
             const bool highlighted =
                 (hover.wordIndex == wordIndex && hover.visemeIndex == gesture.visemeIndex && hover.handle == handle) ||
@@ -1569,7 +1641,8 @@ private:
             if (highlighted)
             {
                 const TCHAR* label = handle == EHandle::TongueLift ? TEXT("Tongue lift")
-                    : handle == EHandle::TonguePeak ? TEXT("Tongue peak") : TEXT("Tongue release");
+                    : handle == EHandle::TonguePeak ? TEXT("Tongue peak")
+                    : handle == EHandle::TongueHoldEnd ? TEXT("Tongue hold end") : TEXT("Tongue release");
                 const double labelX = FMath::Clamp(
                     center.X + 8.0, 0.0, FMath::Max(0.0, geometry.GetLocalSize().X - 100.0));
                 FSlateDrawElement::MakeText(elements, layer + 8,
@@ -1614,8 +1687,13 @@ private:
                         {
                             continue;
                         }
-                        for (const EHandle handle : {EHandle::TongueLift, EHandle::TonguePeak, EHandle::TongueRelease})
+                        for (const EHandle handle : tongueHandles)
                         {
+                            if (handle == EHandle::TongueHoldEnd &&
+                                gesture.timing.getHoldEndFrame() == gesture.timing.peakFrame)
+                            {
+                                continue;
+                            }
                             const double distance = FVector2D::DistSquared(
                                 local, getTongueHandleCenter(gesture, handle, timeline));
                             if (distance < bestDistance)
@@ -1844,6 +1922,10 @@ private:
                     viseme.lTongueTiming.liftFrame += clampedDelta;
                     viseme.lTongueTiming.peakFrame += clampedDelta;
                     viseme.lTongueTiming.releaseFrame += clampedDelta;
+                    if (viseme.lTongueTiming.holdEndFrame != INDEX_NONE)
+                    {
+                        viseme.lTongueTiming.holdEndFrame += clampedDelta;
+                    }
                 }
             }
             for (FFaceCorrectionVisemeTransition& transition : draftWord.transitions)
@@ -1913,9 +1995,11 @@ private:
             break;
         case EHandle::TongueLift:
         case EHandle::TonguePeak:
+        case EHandle::TongueHoldEnd:
         case EHandle::TongueRelease:
         {
             FFaceCorrectionTongueTiming& timing = draftWord.visemes[drag.visemeIndex].lTongueTiming;
+            const bool hasHold = timing.holdEndFrame > timing.peakFrame;
             if (drag.handle == EHandle::TongueLift)
             {
                 timing.liftFrame = FMath::Clamp(
@@ -1924,12 +2008,19 @@ private:
             else if (drag.handle == EHandle::TonguePeak)
             {
                 timing.peakFrame = FMath::Clamp(
-                    timing.peakFrame + delta, timing.liftFrame, timing.releaseFrame);
+                    timing.peakFrame + delta, timing.liftFrame,
+                    hasHold ? timing.holdEndFrame - 1 : timing.releaseFrame);
+            }
+            else if (drag.handle == EHandle::TongueHoldEnd)
+            {
+                timing.holdEndFrame = FMath::Clamp(
+                    timing.holdEndFrame + delta, timing.peakFrame + 1, timing.releaseFrame - 1);
             }
             else
             {
                 timing.releaseFrame = FMath::Clamp(
-                    timing.releaseFrame + delta, timing.peakFrame, draftWord.blendEndFrame);
+                    timing.releaseFrame + delta,
+                    hasHold ? timing.holdEndFrame + 1 : timing.peakFrame, draftWord.blendEndFrame);
             }
             break;
         }

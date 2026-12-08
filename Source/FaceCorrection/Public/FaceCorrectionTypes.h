@@ -62,6 +62,11 @@ struct FACECORRECTION_API FFaceCorrectionTongueTiming
 
     UPROPERTY()
     int32 releaseFrame = INDEX_NONE;
+
+    UPROPERTY()
+    int32 holdEndFrame = INDEX_NONE;
+
+    int32 getHoldEndFrame() const { return FMath::Max(peakFrame, holdEndFrame); }
 };
 
 USTRUCT(BlueprintType)

@@ -111,6 +111,8 @@ The surrounding visible visemes drive the jaw and lips across `/l/`. The `/l/` b
 3. Use an enabled **L tongue** rule in `FaceCorrectionRuleSet`. Set **Stage** to `Procedural Motion`, **Current Phoneme** to `l`, and the action to `Add Procedural Motion` with `tongueFromNeighbours` as its output value.
 4. Insert `lila`, then right-click its second `l` block and choose **Block Mouthing Rules → Add Rule → L tongue**. A dashed curve shows the tongue gesture. Drag the three diamonds to set lift, peak and release.
 
+For a word such as `veel` or `meel`, right-click the `/l/` block or the peak diamond and choose **Add Tongue Hold**. Drag the new **Tongue hold end** diamond to set when the tongue starts lowering. The release diamond sets when it finishes lowering. Use **Remove Tongue Hold** to return to a release that starts at the peak.
+
 For `lila`, try putting the peak while the mouth still looks like `ie`, then set the release around the time the mouth reaches `aa`. For `plaag`, try the peak later, near the open `aa` pose. Jaw and lip timing follows the mouth blend while the tongue handles set the timing of the tongue gesture.
 
 ### Rule 10: `/t/` and `/d/` have a plosive release
