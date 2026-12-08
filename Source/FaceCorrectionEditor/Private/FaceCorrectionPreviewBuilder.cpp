@@ -118,7 +118,30 @@ TArray<const FFaceCorrectionRuleDefinition*, TInlineAllocator<4>> matchingRules(
     {
         return rules;
     }
-    for (const TArray<FGuid>* ruleIds : {&word.appliedRuleIds, &word.visemes[index].appliedRuleIds})
+    const FFaceCorrectionVisemeBlock& viseme = word.visemes[index];
+    const auto addMatchingRule = [&](const FFaceCorrectionRuleDefinition& rule)
+    {
+        if (!rule.enabled || (rule.enabledByDefault &&
+                (word.disabledDefaultRuleIds.Contains(rule.ruleId) ||
+                    viseme.disabledDefaultRuleIds.Contains(rule.ruleId))) ||
+            rule.conditions.ContainsByPredicate([&word, index](const FFaceCorrectionRuleCondition& condition)
+                {
+                    return !matchesRuleCondition(condition, word, index);
+                }))
+        {
+            return;
+        }
+        rules.RemoveSingle(&rule);
+        rules.Add(&rule);
+    };
+    for (const FFaceCorrectionRuleDefinition& rule : ruleSet->rules)
+    {
+        if (rule.enabledByDefault)
+        {
+            addMatchingRule(rule);
+        }
+    }
+    for (const TArray<FGuid>* ruleIds : {&word.appliedRuleIds, &viseme.appliedRuleIds})
     {
         for (const FGuid& ruleId : *ruleIds)
         {
@@ -127,15 +150,10 @@ TArray<const FFaceCorrectionRuleDefinition*, TInlineAllocator<4>> matchingRules(
                 {
                     return candidate.ruleId == ruleId;
                 });
-            if (rule == nullptr || !rule->enabled || rule->conditions.ContainsByPredicate(
-                    [&word, index](const FFaceCorrectionRuleCondition& condition)
-                    {
-                        return !matchesRuleCondition(condition, word, index);
-                    }))
+            if (rule != nullptr)
             {
-                continue;
+                addMatchingRule(*rule);
             }
-            rules.Add(rule);
         }
     }
     return rules;

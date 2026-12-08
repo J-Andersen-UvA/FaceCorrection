@@ -89,6 +89,10 @@ struct FACECORRECTION_API FFaceCorrectionRuleDefinition
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rule")
     bool enabled = true;
 
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rule",
+        meta = (EditCondition = "enabled", ToolTip = "Apply this rule automatically when its conditions match. Word and viseme blocks can disable it locally."))
+    bool enabledByDefault = false;
+
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rule")
     FText displayName;
 

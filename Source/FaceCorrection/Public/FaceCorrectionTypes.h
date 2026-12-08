@@ -86,6 +86,9 @@ struct FACECORRECTION_API FFaceCorrectionVisemeBlock
     TArray<FGuid> appliedRuleIds;
 
     UPROPERTY()
+    TArray<FGuid> disabledDefaultRuleIds;
+
+    UPROPERTY()
     FFaceCorrectionTongueTiming lTongueTiming;
 
     bool isValid() const;
@@ -151,6 +154,9 @@ struct FACECORRECTION_API FFaceCorrectionWordBlock
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mouth Correction")
     TArray<FGuid> appliedRuleIds;
+
+    UPROPERTY()
+    TArray<FGuid> disabledDefaultRuleIds;
 
     bool isValid() const;
     float evaluateWeight(double frame) const;

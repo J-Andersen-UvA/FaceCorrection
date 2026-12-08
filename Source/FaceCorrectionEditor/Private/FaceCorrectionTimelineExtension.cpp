@@ -18,6 +18,7 @@
 #include "PropertyCustomizationHelpers.h"
 #include "Rendering/DrawElements.h"
 #include "Styling/AppStyle.h"
+#include "UObject/UObjectGlobals.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SComboButton.h"
 #include "Widgets/Input/SCheckBox.h"
@@ -1968,6 +1969,28 @@ private:
 FFaceCorrectionTimelineExtension::FFaceCorrectionTimelineExtension()
 {
     restoreConfig();
+    ruleSetChangedHandle = FCoreUObjectDelegates::OnObjectPropertyChanged.AddRaw(
+        this, &FFaceCorrectionTimelineExtension::onRuleSetChanged);
+}
+
+FFaceCorrectionTimelineExtension::~FFaceCorrectionTimelineExtension()
+{
+    FCoreUObjectDelegates::OnObjectPropertyChanged.Remove(ruleSetChangedHandle);
+}
+
+void FFaceCorrectionTimelineExtension::onRuleSetChanged(UObject* object, FPropertyChangedEvent&)
+{
+    if (config.IsValid() && object == config->mouthingRuleSet.Get())
+    {
+        if (const TSharedPtr<SWindow> window = rulesWindow.Pin())
+        {
+            window->RequestDestroyWindow();
+        }
+        if (!words.IsEmpty())
+        {
+            wordsChanged();
+        }
+    }
 }
 
 FName FFaceCorrectionTimelineExtension::getExtensionId() const
@@ -2523,21 +2546,100 @@ void FFaceCorrectionTimelineExtension::openRulesForBlock(
     {
         appliedRuleRows->ClearChildren();
         const TSharedPtr<FFaceCorrectionTimelineExtension> pinned = weak.Pin();
-        TArray<FGuid>* appliedRuleIds = pinned.IsValid()
-            ? pinned->findAppliedRuleIds(wordId, visemeId)
-            : nullptr;
-        if (appliedRuleIds == nullptr || appliedRuleIds->IsEmpty())
+        const FBlockRuleIds blockRules = pinned.IsValid()
+            ? pinned->findBlockRuleIds(wordId, visemeId) : FBlockRuleIds();
+        if (blockRules.applied == nullptr)
+        {
+            return;
+        }
+
+        const TArray<FGuid>* wordDisabledDefaults = visemeId.IsValid()
+            ? pinned->findBlockRuleIds(wordId, FGuid()).disabledDefaults : nullptr;
+        bool hasDefaultRules = false;
+        for (const FFaceCorrectionRuleDefinition& rule : ruleSet->Get()->rules)
+        {
+            if (!rule.enabled || !rule.enabledByDefault)
+            {
+                continue;
+            }
+            const FGuid ruleId = rule.ruleId;
+            const bool disabledOnWord = wordDisabledDefaults != nullptr && wordDisabledDefaults->Contains(ruleId);
+            const bool checked = !disabledOnWord && !blockRules.disabledDefaults->Contains(ruleId);
+            if (!hasDefaultRules)
+            {
+                appliedRuleRows->AddSlot()
+                .AutoHeight()
+                .Padding(4.0f, 6.0f)
+                [
+                    SNew(STextBlock)
+                    .Text(FText::FromString(TEXT("Enabled by default")))
+                    .Font(FAppStyle::GetFontStyle(TEXT("BoldFont")))
+                ];
+                hasDefaultRules = true;
+            }
+            appliedRuleRows->AddSlot()
+            .AutoHeight()
+            .Padding(6.0f, 3.0f)
+            [
+                SNew(SCheckBox)
+                .IsChecked(checked ? ECheckBoxState::Checked : ECheckBoxState::Unchecked)
+                .IsEnabled(!disabledOnWord)
+                .ToolTipText(FText::FromString(disabledOnWord
+                    ? TEXT("Disabled for the whole word.")
+                    : TEXT("Allow this default rule to run when its conditions match this block.")))
+                .OnCheckStateChanged_Lambda(
+                    [weak, weakRebuildRows, wordId, visemeId, ruleId](ECheckBoxState state)
+                    {
+                        if (const TSharedPtr<FFaceCorrectionTimelineExtension> owner = weak.Pin())
+                        {
+                            if (TArray<FGuid>* ids = owner->findBlockRuleIds(wordId, visemeId).disabledDefaults)
+                            {
+                                if (state == ECheckBoxState::Checked)
+                                {
+                                    ids->RemoveSingle(ruleId);
+                                }
+                                else
+                                {
+                                    ids->AddUnique(ruleId);
+                                }
+                                owner->wordsChanged();
+                                if (const TSharedPtr<TFunction<void()>> rebuild = weakRebuildRows.Pin())
+                                {
+                                    (*rebuild)();
+                                }
+                            }
+                        }
+                    })
+                [
+                    SNew(STextBlock)
+                    .Text(rule.displayName)
+                ]
+            ];
+        }
+
+        const TArray<FGuid>* appliedRuleIds = blockRules.applied;
+        if (appliedRuleIds->IsEmpty())
         {
             appliedRuleRows->AddSlot()
             .AutoHeight()
             .Padding(4.0f, 8.0f)
             [
                 SNew(STextBlock)
-                .Text(FText::FromString(TEXT("No rules are applied to this block.")))
+                .Text(FText::FromString(hasDefaultRules
+                    ? TEXT("No manually added rules.") : TEXT("No rules are applied to this block.")))
                 .ColorAndOpacity(FSlateColor::UseSubduedForeground())
             ];
             return;
         }
+
+        appliedRuleRows->AddSlot()
+        .AutoHeight()
+        .Padding(4.0f, 6.0f)
+        [
+            SNew(STextBlock)
+            .Text(FText::FromString(TEXT("Manually added rules")))
+            .Font(FAppStyle::GetFontStyle(TEXT("BoldFont")))
+        ];
 
         for (int32 index = 0; index < appliedRuleIds->Num(); ++index)
         {
@@ -2599,7 +2701,8 @@ void FFaceCorrectionTimelineExtension::openRulesForBlock(
                             {
                                 if (const TSharedPtr<FFaceCorrectionTimelineExtension> owner = weak.Pin())
                                 {
-                                    if (TArray<FGuid>* ids = owner->findAppliedRuleIds(wordId, visemeId))
+                                    if (TArray<FGuid>* ids = owner->findBlockRuleIds(wordId, visemeId).applied;
+                                        ids != nullptr && ids->IsValidIndex(index) && ids->IsValidIndex(index - 1))
                                     {
                                         ids->Swap(index, index - 1);
                                         owner->wordsChanged();
@@ -2624,7 +2727,8 @@ void FFaceCorrectionTimelineExtension::openRulesForBlock(
                             {
                                 if (const TSharedPtr<FFaceCorrectionTimelineExtension> owner = weak.Pin())
                                 {
-                                    if (TArray<FGuid>* ids = owner->findAppliedRuleIds(wordId, visemeId))
+                                    if (TArray<FGuid>* ids = owner->findBlockRuleIds(wordId, visemeId).applied;
+                                        ids != nullptr && ids->IsValidIndex(index) && ids->IsValidIndex(index + 1))
                                     {
                                         ids->Swap(index, index + 1);
                                         owner->wordsChanged();
@@ -2649,7 +2753,7 @@ void FFaceCorrectionTimelineExtension::openRulesForBlock(
                             {
                                 if (const TSharedPtr<FFaceCorrectionTimelineExtension> owner = weak.Pin())
                                 {
-                                    if (TArray<FGuid>* ids = owner->findAppliedRuleIds(wordId, visemeId))
+                                    if (TArray<FGuid>* ids = owner->findBlockRuleIds(wordId, visemeId).applied)
                                     {
                                         ids->RemoveSingle(ruleId);
                                         owner->wordsChanged();
@@ -2691,7 +2795,7 @@ void FFaceCorrectionTimelineExtension::openRulesForBlock(
                 .ToolTipText(FText::FromString(
                     TEXT("Choose a rule from the configured ruleset for this block.")))
                 .OnClicked_Lambda(
-                    [weak, ruleSet, rebuildRows, wordId, visemeId]()
+                    [weak, weakWindow, ruleSet, rebuildRows, wordId, visemeId]()
                     {
                         const TSharedRef<SVerticalBox> pickerRows = SNew(SVerticalBox);
                         const TSharedRef<SWindow> picker = SNew(SWindow)
@@ -2707,7 +2811,7 @@ void FFaceCorrectionTimelineExtension::openRulesForBlock(
                             {
                                 const TSharedPtr<FFaceCorrectionTimelineExtension> owner = weak.Pin();
                                 const TArray<FGuid>* ids = owner.IsValid()
-                                    ? owner->findAppliedRuleIds(wordId, visemeId)
+                                    ? owner->findBlockRuleIds(wordId, visemeId).applied
                                     : nullptr;
                                 return ids != nullptr && ids->Contains(ruleId);
                             }();
@@ -2719,16 +2823,18 @@ void FFaceCorrectionTimelineExtension::openRulesForBlock(
                             .Padding(4.0f, 2.0f)
                             [
                                 SNew(SButton)
-                                .IsEnabled(rule.enabled && !alreadyApplied)
-                                .ToolTipText(rule.enabled
-                                    ? FText::FromString(TEXT("Apply this rule to the block."))
-                                    : FText::FromString(TEXT("This rule is disabled in the ruleset.")))
+                                .IsEnabled(rule.enabled && !rule.enabledByDefault && !alreadyApplied)
+                                .ToolTipText(FText::FromString(!rule.enabled
+                                    ? TEXT("This rule is disabled in the ruleset.")
+                                    : rule.enabledByDefault
+                                        ? TEXT("Use the Enabled by default checkbox for this rule.")
+                                        : TEXT("Apply this rule to the block.")))
                                 .OnClicked_Lambda(
                                     [weak, weakPicker, rebuildRows, wordId, visemeId, ruleId]()
                                     {
                                         if (const TSharedPtr<FFaceCorrectionTimelineExtension> owner = weak.Pin())
                                         {
-                                            if (TArray<FGuid>* ids = owner->findAppliedRuleIds(wordId, visemeId))
+                                            if (TArray<FGuid>* ids = owner->findBlockRuleIds(wordId, visemeId).applied)
                                             {
                                                 ids->AddUnique(ruleId);
                                                 owner->wordsChanged();
@@ -2765,7 +2871,10 @@ void FFaceCorrectionTimelineExtension::openRulesForBlock(
                             [
                                 pickerRows
                             ]);
-                        FSlateApplication::Get().AddWindow(picker);
+                        if (const TSharedPtr<SWindow> parent = weakWindow.Pin())
+                        {
+                            FSlateApplication::Get().AddWindowAsNativeChild(picker, parent.ToSharedRef());
+                        }
                         return FReply::Handled();
                     })
             ]
@@ -2776,7 +2885,7 @@ void FFaceCorrectionTimelineExtension::openRulesForBlock(
         [
             SNew(STextBlock)
             .Text(FText::FromString(
-                TEXT("Animation variant and L tongue rules take effect in the preview when their conditions match. Assign a rule to the word to check all its visemes, or to one viseme to check only that block.")))
+                TEXT("Animation variant and L tongue rules take effect when their conditions match. Uncheck a default rule here to turn it off for this block.")))
             .ColorAndOpacity(FSlateColor::UseSubduedForeground())
             .AutoWrapText(true)
         ]
@@ -2803,7 +2912,7 @@ void FFaceCorrectionTimelineExtension::openRulesForBlock(
     FSlateApplication::Get().AddWindow(window);
 }
 
-TArray<FGuid>* FFaceCorrectionTimelineExtension::findAppliedRuleIds(
+FFaceCorrectionTimelineExtension::FBlockRuleIds FFaceCorrectionTimelineExtension::findBlockRuleIds(
     const FGuid wordId,
     const FGuid visemeId)
 {
@@ -2814,18 +2923,19 @@ TArray<FGuid>* FFaceCorrectionTimelineExtension::findAppliedRuleIds(
         });
     if (word == nullptr)
     {
-        return nullptr;
+        return {};
     }
     if (!visemeId.IsValid())
     {
-        return &word->appliedRuleIds;
+        return {&word->appliedRuleIds, &word->disabledDefaultRuleIds};
     }
     FFaceCorrectionVisemeBlock* viseme = word->visemes.FindByPredicate(
         [visemeId](const FFaceCorrectionVisemeBlock& candidate)
         {
             return candidate.blockId == visemeId;
         });
-    return viseme != nullptr ? &viseme->appliedRuleIds : nullptr;
+    return viseme != nullptr
+        ? FBlockRuleIds{&viseme->appliedRuleIds, &viseme->disabledDefaultRuleIds} : FBlockRuleIds();
 }
 
 void FFaceCorrectionTimelineExtension::deleteWord(const int32 wordIndex)

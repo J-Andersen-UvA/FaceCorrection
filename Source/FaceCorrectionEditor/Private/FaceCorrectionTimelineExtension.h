@@ -23,6 +23,7 @@ class FFaceCorrectionTimelineExtension final
 {
 public:
     FFaceCorrectionTimelineExtension();
+    virtual ~FFaceCorrectionTimelineExtension() override;
 
     virtual FName getExtensionId() const override;
     virtual FText getDisplayName() const override;
@@ -52,7 +53,14 @@ public:
     void wordsChanged();
 
 private:
-    TArray<FGuid>* findAppliedRuleIds(FGuid wordId, FGuid visemeId);
+    struct FBlockRuleIds
+    {
+        TArray<FGuid>* applied = nullptr;
+        TArray<FGuid>* disabledDefaults = nullptr;
+    };
+
+    FBlockRuleIds findBlockRuleIds(FGuid wordId, FGuid visemeId);
+    void onRuleSetChanged(UObject* object, FPropertyChangedEvent& event);
     void openSettings();
     void restoreConfig();
     void setConfig(UFaceCorrectionConfig* newConfig);
@@ -86,6 +94,7 @@ private:
     TWeakPtr<SWindow> settingsWindow;
     TWeakPtr<SWindow> rulesWindow;
     TWeakObjectPtr<UAnimSequenceBase> activeAnimation;
+    FDelegateHandle ruleSetChangedHandle;
     int32 selectedWordIndex = INDEX_NONE;
 };
 
