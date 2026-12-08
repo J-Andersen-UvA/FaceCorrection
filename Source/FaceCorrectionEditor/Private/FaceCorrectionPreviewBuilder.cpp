@@ -394,7 +394,13 @@ TArray<FFaceCorrectionTongueGesture> FFaceCorrectionPreviewBuilder::buildTongueG
         {
             gesture.timing.liftFrame = block.startFrame;
             gesture.timing.peakFrame = block.startFrame + (block.endFrame - block.startFrame) / 2;
-            gesture.timing.releaseFrame = gesture.mouthEndFrame;
+            gesture.timing.releaseFrame = word.endFrame;
+            if (next != INDEX_NONE)
+            {
+                const FFaceCorrectionVisemeBlock& nextBlock = word.visemes[next];
+                gesture.timing.releaseFrame =
+                    nextBlock.startFrame + (nextBlock.endFrame - nextBlock.startFrame) / 2;
+            }
         }
         gesture.timing.liftFrame = FMath::Clamp(
             gesture.timing.liftFrame, word.blendStartFrame, word.blendEndFrame);

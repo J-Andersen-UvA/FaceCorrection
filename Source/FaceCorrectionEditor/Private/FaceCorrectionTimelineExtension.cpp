@@ -52,6 +52,7 @@ constexpr float influenceGraphTop = 86.0f;
 constexpr float influenceGraphMiddle = 108.0f;
 constexpr float influenceGraphBottom = 130.0f;
 constexpr float transitionHandleCenterY = 141.0f;
+constexpr float mouthBlendHandleRowTop = (influenceGraphBottom + transitionHandleCenterY) * 0.5f;
 constexpr int32 influenceCurveSamples = 48;
 constexpr FLinearColor tongueCurveColor(0.27f, 0.94f, 0.72f, 1.0f);
 
@@ -990,10 +991,10 @@ public:
                     transition.boundaryFrame);
                 const float transitionRight = timeline.getOffsetAtFrame(
                     transition.blendEndFrame + 1);
-                const FLinearColor previousColor = getVisemeColor(
-                    word.visemes[transitionIndex]);
-                const FLinearColor nextColor = getVisemeColor(
-                    word.visemes[transitionIndex + 1]);
+                const int32 startColorIndex = getMouthBlendHandleVisemeIndex(
+                    tongueGestures, word.transitions.Num(), transitionIndex, true);
+                const int32 endColorIndex = getMouthBlendHandleVisemeIndex(
+                    tongueGestures, word.transitions.Num(), transitionIndex, false);
                 const bool boundaryHovered =
                     (hover.wordIndex == wordIndex &&
                         hover.visemeIndex == transitionIndex &&
@@ -1038,24 +1039,30 @@ public:
 
                 const float startSize = startHovered ? 16.0f : 13.0f;
                 const float endSize = endHovered ? 16.0f : 13.0f;
-                paintTriangle(
-                    FVector2D(transitionLeft + startSize * 0.6f, transitionHandleCenterY),
-                    FVector2D(transitionLeft - startSize * 0.4f, transitionHandleCenterY - startSize * 0.5f),
-                    FVector2D(transitionLeft - startSize * 0.4f, transitionHandleCenterY + startSize * 0.5f),
-                    geometry,
-                    startHovered ? FLinearColor::White : nextColor,
-                    *brush,
-                    elements,
-                    layer + 5);
-                paintTriangle(
-                    FVector2D(transitionRight - endSize * 0.6f, transitionHandleCenterY),
-                    FVector2D(transitionRight + endSize * 0.4f, transitionHandleCenterY - endSize * 0.5f),
-                    FVector2D(transitionRight + endSize * 0.4f, transitionHandleCenterY + endSize * 0.5f),
-                    geometry,
-                    endHovered ? FLinearColor::White : previousColor,
-                    *brush,
-                    elements,
-                    layer + 5);
+                if (startColorIndex != INDEX_NONE)
+                {
+                    paintTriangle(
+                        FVector2D(transitionLeft + startSize * 0.6f, transitionHandleCenterY),
+                        FVector2D(transitionLeft - startSize * 0.4f, transitionHandleCenterY - startSize * 0.5f),
+                        FVector2D(transitionLeft - startSize * 0.4f, transitionHandleCenterY + startSize * 0.5f),
+                        geometry,
+                        startHovered ? FLinearColor::White : getVisemeColor(word.visemes[startColorIndex]),
+                        *brush,
+                        elements,
+                        layer + 5);
+                }
+                if (endColorIndex != INDEX_NONE)
+                {
+                    paintTriangle(
+                        FVector2D(transitionRight - endSize * 0.6f, transitionHandleCenterY),
+                        FVector2D(transitionRight + endSize * 0.4f, transitionHandleCenterY - endSize * 0.5f),
+                        FVector2D(transitionRight + endSize * 0.4f, transitionHandleCenterY + endSize * 0.5f),
+                        geometry,
+                        endHovered ? FLinearColor::White : getVisemeColor(word.visemes[endColorIndex]),
+                        *brush,
+                        elements,
+                        layer + 5);
+                }
             }
         }
 
@@ -1382,6 +1389,38 @@ private:
                       : TArray<FFaceCorrectionTongueGesture>();
     }
 
+    static int32 getMouthBlendHandleVisemeIndex(
+        const TArray<FFaceCorrectionTongueGesture>& tongueGestures,
+        const int32 transitionCount,
+        const int32 transitionIndex,
+        const bool startHandle)
+    {
+        for (const FFaceCorrectionTongueGesture& gesture : tongueGestures)
+        {
+            const int32 firstTransition = gesture.previousVisemeIndex < gesture.visemeIndex
+                ? gesture.previousVisemeIndex : 0;
+            const int32 lastTransition = gesture.nextVisemeIndex > gesture.visemeIndex
+                ? gesture.nextVisemeIndex - 1 : transitionCount - 1;
+            if (transitionIndex < firstTransition || transitionIndex > lastTransition)
+            {
+                continue;
+            }
+            if (gesture.previousVisemeIndex != gesture.nextVisemeIndex)
+            {
+                if (startHandle && transitionIndex == firstTransition)
+                {
+                    return gesture.nextVisemeIndex;
+                }
+                if (!startHandle && transitionIndex == lastTransition)
+                {
+                    return gesture.previousVisemeIndex;
+                }
+            }
+            return INDEX_NONE;
+        }
+        return startHandle ? transitionIndex + 1 : transitionIndex;
+    }
+
     void selectTongueViseme(const FFaceCorrectionTimelineExtension& extension, const FHit& hit)
     {
         if (hit.handle == EHandle::WordMove || hit.handle == EHandle::SelectOnly)
@@ -1500,10 +1539,14 @@ private:
             {
                 const bool selected =
                     extension->getSelectedWordIndex() == wordIndex;
+                const auto tongueGestures = selected && local.Y >= influenceGraphTop - 8.0f
+                    ? getTongueGestures(*extension, word)
+                    : TArray<FFaceCorrectionTongueGesture>();
+                const bool lowerHandleRow = local.Y >= (tongueGestures.IsEmpty()
+                    ? influenceGraphBottom - 4.0f : mouthBlendHandleRowTop);
                 if (selected && local.Y >= influenceGraphTop - 8.0f &&
-                    local.Y <= influenceGraphBottom + 8.0f)
+                    !lowerHandleRow)
                 {
-                    const auto tongueGestures = getTongueGestures(*extension, word);
                     double bestDistance = 64.0;
                     FHit tongueHit;
                     for (const FFaceCorrectionTongueGesture& gesture : tongueGestures)
@@ -1534,7 +1577,6 @@ private:
                 const float blendRight = timeline.getOffsetAtFrame(word.blendEndFrame + 1);
                 const bool boundaryRow = local.Y >= boundaryHandleTop &&
                     local.Y < influenceGraphTop;
-                const bool lowerHandleRow = local.Y >= influenceGraphBottom - 4.0f;
                 if (selected && (boundaryRow || lowerHandleRow))
                 {
                     float bestDistance = 11.0f;
@@ -1600,12 +1642,15 @@ private:
                                 : transition.blendStartFrame);
                         const float firstDistance = FMath::Abs(
                             static_cast<float>(local.X) - firstX);
-                        if (firstDistance <= bestDistance)
+                        if (firstDistance <= bestDistance &&
+                            (boundaryRow || getMouthBlendHandleVisemeIndex(
+                                tongueGestures, word.transitions.Num(), transitionIndex, true) != INDEX_NONE))
                         {
                             bestDistance = firstDistance;
                             transitionHit = {wordIndex, transitionIndex, firstHandle};
                         }
-                        if (!boundaryRow)
+                        if (!boundaryRow && getMouthBlendHandleVisemeIndex(
+                                tongueGestures, word.transitions.Num(), transitionIndex, false) != INDEX_NONE)
                         {
                             const float endX = timeline.getOffsetAtFrame(
                                 transition.blendEndFrame + 1);
