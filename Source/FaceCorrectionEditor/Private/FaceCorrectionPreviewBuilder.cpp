@@ -413,6 +413,7 @@ TArray<FFaceCorrectionPlosiveGesture> FFaceCorrectionPreviewBuilder::buildPlosiv
     const FFaceCorrectionWordBlock& word)
 {
     TArray<FFaceCorrectionPlosiveGesture> gestures;
+    TOptional<TArray<FFaceCorrectionTongueGesture>> tongueGestures;
     const UFaceCorrectionRuleSet* ruleSet = config.mouthingRuleSet.LoadSynchronous();
     if (ruleSet == nullptr)
     {
@@ -442,14 +443,37 @@ TArray<FFaceCorrectionPlosiveGesture> FFaceCorrectionPreviewBuilder::buildPlosiv
         FFaceCorrectionPlosiveGesture& gesture = gestures.AddDefaulted_GetRef();
         gesture.visemeIndex = index;
         gesture.definition = definition;
-        gesture.boundaryFrame = word.transitions.IsValidIndex(index)
-            ? word.transitions[index].boundaryFrame : block.endFrame + 1;
-        gesture.releaseFrame = FMath::Clamp(gesture.boundaryFrame + block.plosiveTiming.releaseOffset,
+        const FFaceCorrectionVisemeTransition* outgoing = word.transitions.IsValidIndex(index)
+            ? &word.transitions[index] : nullptr;
+        const FFaceCorrectionPlosiveTiming& timing = block.plosiveTiming;
+        gesture.boundaryFrame = outgoing ? outgoing->boundaryFrame : block.endFrame + 1;
+        gesture.releaseFrame = FMath::Clamp(gesture.boundaryFrame + timing.releaseOffset,
             block.startFrame, FMath::Min(gesture.boundaryFrame, word.blendEndFrame));
-        gesture.pressureStartFrame = FMath::Clamp(gesture.boundaryFrame + block.plosiveTiming.pressureStartOffset,
-            block.startFrame, gesture.releaseFrame);
-        gesture.settleFrame = FMath::Clamp(gesture.boundaryFrame + block.plosiveTiming.settleOffset,
-            gesture.releaseFrame, word.blendEndFrame);
+        const int32 pressureStart = timing.pressureStartOffset == FFaceCorrectionPlosiveTiming::automaticOffset
+            ? block.startFrame + (block.endFrame - block.startFrame) / 2
+            : gesture.boundaryFrame + timing.pressureStartOffset;
+        gesture.pressureStartFrame = FMath::Clamp(pressureStart, block.startFrame, gesture.releaseFrame);
+
+        int32 settle = outgoing ? outgoing->blendEndFrame : word.blendEndFrame;
+        if (timing.settleOffset != FFaceCorrectionPlosiveTiming::automaticOffset)
+        {
+            settle = gesture.boundaryFrame + timing.settleOffset;
+        }
+        else if (outgoing != nullptr)
+        {
+            if (!tongueGestures.IsSet())
+            {
+                tongueGestures.Emplace(buildTongueGestures(config, word));
+            }
+            for (const FFaceCorrectionTongueGesture& tongue : tongueGestures.GetValue())
+            {
+                if (tongue.previousVisemeIndex == index && tongue.visemeIndex > index)
+                {
+                    settle = FMath::Max(settle, tongue.mouthEndFrame);
+                }
+            }
+        }
+        gesture.settleFrame = FMath::Clamp(settle, gesture.releaseFrame, word.blendEndFrame);
     }
     return gestures;
 }

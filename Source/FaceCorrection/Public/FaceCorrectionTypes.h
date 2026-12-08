@@ -74,14 +74,16 @@ struct FACECORRECTION_API FFaceCorrectionPlosiveTiming
 {
     GENERATED_BODY()
 
+    static constexpr int32 automaticOffset = MIN_int32;
+
     UPROPERTY()
-    int32 pressureStartOffset = -2;
+    int32 pressureStartOffset = automaticOffset;
 
     UPROPERTY()
     int32 releaseOffset = 0;
 
     UPROPERTY()
-    int32 settleOffset = 3;
+    int32 settleOffset = automaticOffset;
 };
 
 USTRUCT(BlueprintType)

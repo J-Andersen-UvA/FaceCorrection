@@ -2116,6 +2116,33 @@ private:
         }
         const int32 delta = frame - dragFrame;
         draftWord = originalWord;
+        const auto preservePlosiveSpacing = [this, &extension](const int32 visemeIndex)
+        {
+            FFaceCorrectionPlosiveTiming& timing = draftWord.visemes[visemeIndex].plosiveTiming;
+            const bool automaticStart = timing.pressureStartOffset == FFaceCorrectionPlosiveTiming::automaticOffset;
+            const bool automaticSettle = timing.settleOffset == FFaceCorrectionPlosiveTiming::automaticOffset;
+            if (!automaticStart && !automaticSettle)
+            {
+                return;
+            }
+            const auto gestures = getPlosiveGestures(*extension, originalWord);
+            const FFaceCorrectionPlosiveGesture* gesture = gestures.FindByPredicate([visemeIndex](const FFaceCorrectionPlosiveGesture& candidate)
+            {
+                return candidate.visemeIndex == visemeIndex;
+            });
+            if (gesture == nullptr)
+            {
+                return;
+            }
+            if (automaticStart)
+            {
+                timing.pressureStartOffset = gesture->pressureStartFrame - gesture->boundaryFrame;
+            }
+            if (automaticSettle)
+            {
+                timing.settleOffset = gesture->settleFrame - gesture->boundaryFrame;
+            }
+        };
         switch (drag.handle)
         {
         case EHandle::WordMove:
@@ -2186,6 +2213,10 @@ private:
                 lastFrame, originalWord.blendEndFrame + appliedDelta);
             if (!draftWord.visemes.IsEmpty())
             {
+                if (appliedDelta != 0)
+                {
+                    preservePlosiveSpacing(draftWord.visemes.Num() - 1);
+                }
                 draftWord.visemes.Last().endFrame = draftWord.endFrame;
             }
             if (!draftWord.transitions.IsEmpty())
@@ -2294,6 +2325,10 @@ private:
                         minimumBoundary,
                         maximumBoundary);
                     const int32 appliedDelta = newBoundary - original.boundaryFrame;
+                    if (appliedDelta != 0)
+                    {
+                        preservePlosiveSpacing(drag.visemeIndex);
+                    }
                     previous.endFrame = newBoundary - 1;
                     next.startFrame = newBoundary;
                     transition.boundaryFrame = newBoundary;

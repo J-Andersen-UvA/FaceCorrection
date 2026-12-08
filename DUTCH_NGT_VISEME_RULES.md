@@ -101,6 +101,8 @@ In **Visemes → bp**, set **Plosive Pressure Targets** for the shape of the lip
 
 Click `bp` to show **Pressure Start**, **Release**, and **Settle**. All three diamonds move with the block’s upper right timing triangle. The middle-height Release diamond controls when the lips start moving toward the next pose. The plosive curve remains visible in gray when another gesture is selected. In `plaag`, click `/l/` to switch to the tongue diamonds, whose peak reaches the top of the graph.
 
+By default, Pressure Start sits halfway through `bp`, Release sits on its right edge, and Settle sits at the end of the outgoing blend. A final `bp` uses the end of the word blend-out for Settle.
+
 ### Rule 8: Map phonemes to viseme poses
 
 We define a mapping from every phoneme to a viseme pose. In other words:
