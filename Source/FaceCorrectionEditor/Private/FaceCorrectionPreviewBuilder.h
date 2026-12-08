@@ -35,6 +35,10 @@ public:
         const UFaceCorrectionRuleSet* ruleSet,
         const FFaceCorrectionWordBlock& word);
 
+    static TArray<double> getDurationScales(
+        const UFaceCorrectionRuleSet* ruleSet,
+        const FFaceCorrectionWordBlock& word);
+
     static TArray<FFaceCorrectionTongueGesture> buildTongueGestures(
         const UFaceCorrectionConfig& config,
         const FFaceCorrectionWordBlock& word);

@@ -4,6 +4,7 @@
 #include "FaceCorrectionPreviewBuilder.h"
 #include "FaceCorrectionRuleSet.h"
 
+#include "Algo/MaxElement.h"
 #include "Animation/AnimCurveTypes.h"
 #include "Animation/AnimData/IAnimationDataModel.h"
 #include "Animation/AnimSequenceBase.h"
@@ -58,6 +59,80 @@ constexpr float transitionHandleCenterY = 141.0f;
 constexpr float mouthBlendHandleRowTop = (influenceGraphBottom + transitionHandleCenterY) * 0.5f;
 constexpr int32 influenceCurveSamples = 48;
 constexpr FLinearColor tongueCurveColor(0.27f, 0.94f, 0.72f, 1.0f);
+
+int32 getBaseVisemeDuration(const UFaceCorrectionConfig& config, const FName visemeId)
+{
+    const FFaceCorrectionVisemeDefinition* definition = config.findViseme(visemeId);
+    return FMath::Max(1, definition != nullptr
+        ? definition->defaultDurationFrames : config.fallbackVisemeDurationFrames);
+}
+
+int32 getVisemeMidpoint(const FFaceCorrectionVisemeBlock& viseme)
+{
+    return viseme.startFrame + (viseme.endFrame - viseme.startFrame) / 2;
+}
+
+void layoutWordVisemes(
+    const UFaceCorrectionConfig& config,
+    const TArray<double>& durationScales,
+    FFaceCorrectionWordBlock& word)
+{
+    const int32 count = word.visemes.Num();
+    const int32 totalDuration = word.endFrame - word.startFrame + 1;
+    TArray<double> weights;
+    weights.Reserve(count);
+    const double maxScale = *Algo::MaxElement(durationScales);
+    double totalWeight = 0.0;
+    for (int32 index = 0; index < count; ++index)
+    {
+        const double weight = getBaseVisemeDuration(config, word.visemes[index].visemeId) *
+            (durationScales[index] / maxScale);
+        weights.Add(weight);
+        totalWeight += weight;
+    }
+
+    const int32 existingTransitions = word.transitions.Num();
+    for (int32 index = 0; index < existingTransitions; ++index)
+    {
+        FFaceCorrectionVisemeTransition& transition = word.transitions[index];
+        transition.blendStartFrame -= getVisemeMidpoint(word.visemes[index]);
+        transition.blendEndFrame -= getVisemeMidpoint(word.visemes[index + 1]);
+    }
+    word.transitions.SetNum(FMath::Max(0, count - 1));
+
+    double accumulatedWeight = 0.0;
+    int32 childStart = word.startFrame;
+    for (int32 index = 0; index < count; ++index)
+    {
+        accumulatedWeight += weights[index];
+        int32 childEndExclusive = index == count - 1 ? word.endFrame + 1
+            : word.startFrame + FMath::RoundToInt(accumulatedWeight / totalWeight * totalDuration);
+        if (totalDuration >= count)
+        {
+            const int32 remaining = count - index - 1;
+            childEndExclusive = FMath::Clamp(childEndExclusive, childStart + 1, word.endFrame + 1 - remaining);
+        }
+        FFaceCorrectionVisemeBlock& viseme = word.visemes[index];
+        viseme.startFrame = FMath::Clamp(childStart, word.startFrame, word.endFrame);
+        viseme.endFrame = FMath::Clamp(FMath::Max(viseme.startFrame, childEndExclusive - 1),
+            word.startFrame, word.endFrame);
+        childStart = childEndExclusive;
+    }
+
+    for (int32 index = 0; index < word.transitions.Num(); ++index)
+    {
+        const FFaceCorrectionVisemeBlock& previous = word.visemes[index];
+        const FFaceCorrectionVisemeBlock& next = word.visemes[index + 1];
+        FFaceCorrectionVisemeTransition& transition = word.transitions[index];
+        const int32 startOffset = index < existingTransitions ? transition.blendStartFrame : 0;
+        const int32 endOffset = index < existingTransitions ? transition.blendEndFrame : 0;
+        transition.boundaryFrame = next.startFrame;
+        transition.blendStartFrame = FMath::Clamp(getVisemeMidpoint(previous) + startOffset,
+            previous.startFrame, transition.boundaryFrame);
+        transition.blendEndFrame = FMath::Clamp(getVisemeMidpoint(next) + endOffset,
+            transition.boundaryFrame, next.endFrame);
+    }
+}
 
 bool isModifier(const TCHAR character)
 {
@@ -2838,17 +2913,18 @@ void FFaceCorrectionTimelineExtension::openRulesForBlock(
                     {
                         if (const TSharedPtr<FFaceCorrectionTimelineExtension> owner = weak.Pin())
                         {
-                            if (TArray<FGuid>* ids = owner->findBlockRuleIds(wordId, visemeId).disabledDefaults)
+                            if (owner->editBlockRules(wordId, visemeId, [ruleId, state](const FBlockRuleIds& ids)
                             {
                                 if (state == ECheckBoxState::Checked)
                                 {
-                                    ids->RemoveSingle(ruleId);
+                                    ids.disabledDefaults->RemoveSingle(ruleId);
                                 }
                                 else
                                 {
-                                    ids->AddUnique(ruleId);
+                                    ids.disabledDefaults->AddUnique(ruleId);
                                 }
-                                owner->wordsChanged();
+                            }))
+                            {
                                 if (const TSharedPtr<TFunction<void()>> rebuild = weakRebuildRows.Pin())
                                 {
                                     (*rebuild)();
@@ -2967,10 +3043,11 @@ void FFaceCorrectionTimelineExtension::openRulesForBlock(
                             {
                                 if (const TSharedPtr<FFaceCorrectionTimelineExtension> owner = weak.Pin())
                                 {
-                                    if (TArray<FGuid>* ids = owner->findBlockRuleIds(wordId, visemeId).applied)
+                                    if (owner->editBlockRules(wordId, visemeId, [ruleId](const FBlockRuleIds& ids)
+                                        {
+                                            ids.applied->RemoveSingle(ruleId);
+                                        }))
                                     {
-                                        ids->RemoveSingle(ruleId);
-                                        owner->wordsChanged();
                                         if (const TSharedPtr<TFunction<void()>> rebuild =
                                             weakRebuildRows.Pin())
                                         {
@@ -3048,10 +3125,11 @@ void FFaceCorrectionTimelineExtension::openRulesForBlock(
                                     {
                                         if (const TSharedPtr<FFaceCorrectionTimelineExtension> owner = weak.Pin())
                                         {
-                                            if (TArray<FGuid>* ids = owner->findBlockRuleIds(wordId, visemeId).applied)
+                                            if (owner->editBlockRules(wordId, visemeId, [ruleId](const FBlockRuleIds& ids)
+                                                {
+                                                    ids.applied->AddUnique(ruleId);
+                                                }))
                                             {
-                                                ids->AddUnique(ruleId);
-                                                owner->wordsChanged();
                                                 (*rebuildRows)();
                                             }
                                         }
@@ -3099,7 +3177,7 @@ void FFaceCorrectionTimelineExtension::openRulesForBlock(
         [
             SNew(STextBlock)
             .Text(FText::FromString(
-                TEXT("Animation variant and L tongue rules take effect when their conditions match. Uncheck a default rule here to turn it off for this block.")))
+                TEXT("Duration, animation variant and L tongue rules take effect when their conditions match. Uncheck a default rule here to turn it off for this block.")))
             .ColorAndOpacity(FSlateColor::UseSubduedForeground())
             .AutoWrapText(true)
         ]
@@ -3141,7 +3219,7 @@ FFaceCorrectionTimelineExtension::FBlockRuleIds FFaceCorrectionTimelineExtension
     }
     if (!visemeId.IsValid())
     {
-        return {&word->appliedRuleIds, &word->disabledDefaultRuleIds};
+        return {&word->appliedRuleIds, &word->disabledDefaultRuleIds, word};
     }
     FFaceCorrectionVisemeBlock* viseme = word->visemes.FindByPredicate(
         [visemeId](const FFaceCorrectionVisemeBlock& candidate)
@@ -3149,7 +3227,29 @@ FFaceCorrectionTimelineExtension::FBlockRuleIds FFaceCorrectionTimelineExtension
             return candidate.blockId == visemeId;
         });
     return viseme != nullptr
-        ? FBlockRuleIds{&viseme->appliedRuleIds, &viseme->disabledDefaultRuleIds} : FBlockRuleIds();
+        ? FBlockRuleIds{&viseme->appliedRuleIds, &viseme->disabledDefaultRuleIds, word} : FBlockRuleIds();
+}
+
+bool FFaceCorrectionTimelineExtension::editBlockRules(
+    const FGuid wordId,
+    const FGuid visemeId,
+    const TFunctionRef<void(const FBlockRuleIds&)> edit)
+{
+    const FBlockRuleIds ids = findBlockRuleIds(wordId, visemeId);
+    if (ids.word == nullptr || !config.IsValid())
+    {
+        return false;
+    }
+    const UFaceCorrectionRuleSet* ruleSet = config->mouthingRuleSet.LoadSynchronous();
+    const TArray<double> previousScales = FFaceCorrectionPreviewBuilder::getDurationScales(ruleSet, *ids.word);
+    edit(ids);
+    const TArray<double> currentScales = FFaceCorrectionPreviewBuilder::getDurationScales(ruleSet, *ids.word);
+    if (previousScales != currentScales)
+    {
+        layoutWordVisemes(*config, currentScales, *ids.word);
+    }
+    wordsChanged();
+    return true;
 }
 
 void FFaceCorrectionTimelineExtension::deleteWord(const int32 wordIndex)
@@ -3420,25 +3520,15 @@ void FFaceCorrectionTimelineExtension::commitReview(
         return;
     }
 
-    TArray<int32> durations;
-    durations.Reserve(items.Num());
-    int32 desiredDuration = 0;
+    int32 baseDuration = 0;
     for (const FFaceCorrectionReviewItem& item : items)
     {
-        const FFaceCorrectionVisemeDefinition* definition =
-            config->findViseme(item.visemeId);
-        const int32 visemeDuration = FMath::Max(
-            1,
-            definition != nullptr
-                ? definition->defaultDurationFrames
-                : config->fallbackVisemeDurationFrames);
-        durations.Add(visemeDuration);
-        desiredDuration += visemeDuration;
+        baseDuration += getBaseVisemeDuration(*config, item.visemeId);
     }
 
     FFaceCorrectionWordBlock word;
     int32 totalDuration = duration == INDEX_NONE
-        ? FMath::Max(desiredDuration, config->minimumWordDurationFrames)
+        ? FMath::Max(baseDuration, config->minimumWordDurationFrames)
         : duration;
     int32 startFrame = FMath::Clamp(requestedStartFrame, 0, context.lastFrame);
     int32 blendInFrames = config->defaultBlendInFrames;
@@ -3468,25 +3558,10 @@ void FFaceCorrectionTimelineExtension::commitReview(
         word.endFrame + blendOutFrames);
     const TArray<FFaceCorrectionVisemeBlock> previousVisemes = MoveTemp(word.visemes);
 
-    int32 accumulatedDuration = 0;
-    int32 childStart = startFrame;
-    for (int32 index = 0; index < items.Num(); ++index)
+    for (const FFaceCorrectionReviewItem& item : items)
     {
-        accumulatedDuration += durations[index];
-        int32 childEndExclusive = index == items.Num() - 1
-            ? word.endFrame + 1
-            : startFrame + FMath::RoundToInt(
-                static_cast<double>(accumulatedDuration) /
-                FMath::Max(1, desiredDuration) * totalDuration);
-        if (totalDuration >= items.Num())
-        {
-            const int32 remainingVisemes = items.Num() - index - 1;
-            childEndExclusive = FMath::Clamp(
-                childEndExclusive, childStart + 1, word.endFrame + 1 - remainingVisemes);
-        }
-
-        const FFaceCorrectionVisemeBlock* previous = items[index].blockId.IsValid()
-            ? previousVisemes.FindByPredicate([&item = items[index]](const FFaceCorrectionVisemeBlock& block)
+        const FFaceCorrectionVisemeBlock* previous = item.blockId.IsValid()
+            ? previousVisemes.FindByPredicate([&item](const FFaceCorrectionVisemeBlock& block)
                 {
                     return block.blockId == item.blockId;
                 })
@@ -3494,30 +3569,14 @@ void FFaceCorrectionTimelineExtension::commitReview(
         FFaceCorrectionVisemeBlock viseme = previous != nullptr
             ? *previous
             : FFaceCorrectionVisemeBlock();
-        viseme.sourcePhoneme = items[index].phoneme;
-        viseme.visemeId = items[index].visemeId;
-        viseme.startFrame = FMath::Clamp(childStart, word.startFrame, word.endFrame);
-        viseme.endFrame = FMath::Clamp(
-            FMath::Max(viseme.startFrame, childEndExclusive - 1),
-            word.startFrame,
-            word.endFrame);
+        viseme.sourcePhoneme = item.phoneme;
+        viseme.visemeId = item.visemeId;
         word.visemes.Add(MoveTemp(viseme));
-        childStart = childEndExclusive;
     }
 
     word.transitions.Reset();
-    for (int32 index = 0; index + 1 < word.visemes.Num(); ++index)
-    {
-        const FFaceCorrectionVisemeBlock& previous = word.visemes[index];
-        const FFaceCorrectionVisemeBlock& next = word.visemes[index + 1];
-        FFaceCorrectionVisemeTransition transition;
-        transition.boundaryFrame = next.startFrame;
-        transition.blendStartFrame =
-            previous.startFrame + (previous.endFrame - previous.startFrame) / 2;
-        transition.blendEndFrame =
-            next.startFrame + (next.endFrame - next.startFrame) / 2;
-        word.transitions.Add(transition);
-    }
+    const UFaceCorrectionRuleSet* ruleSet = config->mouthingRuleSet.LoadSynchronous();
+    layoutWordVisemes(*config, FFaceCorrectionPreviewBuilder::getDurationScales(ruleSet, word), word);
 
     if (words.IsValidIndex(wordIndex))
     {

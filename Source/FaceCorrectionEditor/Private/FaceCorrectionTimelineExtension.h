@@ -57,9 +57,11 @@ private:
     {
         TArray<FGuid>* applied = nullptr;
         TArray<FGuid>* disabledDefaults = nullptr;
+        FFaceCorrectionWordBlock* word = nullptr;
     };
 
     FBlockRuleIds findBlockRuleIds(FGuid wordId, FGuid visemeId);
+    bool editBlockRules(FGuid wordId, FGuid visemeId, TFunctionRef<void(const FBlockRuleIds&)> edit);
     void onAssetPropertyChanged(UObject* object, FPropertyChangedEvent& event);
     void openSettings();
     void restoreConfig();

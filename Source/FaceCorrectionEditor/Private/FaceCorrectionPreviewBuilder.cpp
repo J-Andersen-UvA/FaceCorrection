@@ -97,8 +97,7 @@ bool matchesRuleCondition(
     }
     case EFaceCorrectionRuleConditionType::VowelLength:
     {
-        const bool longVowel = block.sourcePhoneme.EndsWith(TEXT("\u02D0")) ||
-            block.sourcePhoneme.EndsWith(TEXT(":"));
+        const bool longVowel = UFaceCorrectionConfig::hasPhonemeLengthMarker(block.sourcePhoneme);
         matches = condition.matchValues.Contains(longVowel ? TEXT("long") : TEXT("short"));
         break;
     }
@@ -342,6 +341,33 @@ TArray<FText> FFaceCorrectionPreviewBuilder::describeMatchingRules(
         descriptions.Add(FText::Join(FText::FromString(TEXT("\n")), names));
     }
     return descriptions;
+}
+
+TArray<double> FFaceCorrectionPreviewBuilder::getDurationScales(
+    const UFaceCorrectionRuleSet* ruleSet,
+    const FFaceCorrectionWordBlock& word)
+{
+    TArray<double> scales;
+    scales.Init(1.0, word.visemes.Num());
+    for (int32 index = 0; index < scales.Num(); ++index)
+    {
+        for (const FFaceCorrectionRuleDefinition* rule : matchingRules(ruleSet, word, index))
+        {
+            for (const FFaceCorrectionRuleAction& action : rule->actions)
+            {
+                if (action.actionType == EFaceCorrectionRuleActionType::ScaleDuration &&
+                    FMath::IsFinite(action.amount) && action.amount > 0.0f)
+                {
+                    const double scale = scales[index] * action.amount;
+                    if (FMath::IsFinite(scale) && scale > 0.0)
+                    {
+                        scales[index] = scale;
+                    }
+                }
+            }
+        }
+    }
+    return scales;
 }
 
 bool FFaceCorrectionTongueGesture::coversMouthFrame(const double frame) const

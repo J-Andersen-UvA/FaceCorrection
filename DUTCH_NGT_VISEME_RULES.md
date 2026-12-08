@@ -69,6 +69,10 @@ When we receive `:` or `ː`, we lengthen the duration of the relevant block. In 
 /aː/ → aa with longer duration
 ```
 
+In `FaceCorrectionRuleSet`, set **Long vowel** to **Timing** with the condition **Vowel Length** matching `long` and the action **Scale Duration** with **Amount** `1.3`. Enable **Enabled by Default** to use it when the review is confirmed. The long vowel gets a larger share of the word block’s frames while the total word duration stays fixed. Use **Block Mouthing Rules** to turn it off for a word or viseme. After changing the rule asset, confirm the review again to apply the new settings to an existing word.
+
+In `cool`, the rounded mouth shape stays visible too long at the end and looks unnatural. Compare a shorter rounded hold with an earlier word blend-out, keeping the final `/l/` tongue timing fixed for that comparison.
+
 ### Rule 5: Schwa mapping is unconfirmed
 
 Do not automatically replace schwa `/ə/` with `NULL`. A relaxed open-mouth schwa pose was correct for some observed words. Keep the recorded `schwa` viseme available and decide later whether context-dependent schwa reduction is needed. Do not add a schwa rule to the current ruleset yet. The initial output is therefore:

@@ -56,7 +56,7 @@ Set its Piper voice profile. In the config Details panel, click `Populate Viseme
 
 Create a Data Asset using `FaceCorrectionRuleSet` and assign it to `Mouthing Rule Set` in the Mouth Correction config. Keep a rule `Enabled` and tick `Enabled by Default` to evaluate it automatically against each viseme in the preview and bake. Right-click a word or viseme and open `Block Mouthing Rules` to turn a default rule off for that block. Turning it off on the word turns it off for all of its visemes. Use `Add Rule` for manual assignments. Default rules run in ruleset order, followed by rules manually assigned to the word and then the viseme.
 
-Automatic evaluation currently supports animation variants and procedural L tongue motion. To use a named alternative animation, add an `Assign Animation Variant` action and set `Animation Variant` to the key in `Alternative Animations`. See [the relaxed final n example](DUTCH_NGT_VISEME_RULES.md#rule-12-use-a-relaxed-pose-for-word-final-n).
+Automatic evaluation supports duration scaling, animation variants and procedural L tongue motion. `Scale Duration` multiplies a viseme’s share of the word duration when laying out the word. To use a named alternative animation, add an `Assign Animation Variant` action and set `Animation Variant` to the key in `Alternative Animations`. See [the relaxed final n example](DUTCH_NGT_VISEME_RULES.md#rule-12-use-a-relaxed-pose-for-word-final-n).
 
 Add the mouth curves that Mouth Correction is allowed to replace to `Apply To Blendshapes`. Curves outside this allowlist remain unchanged. Set `Jaw Bone` when the recorded viseme animations also contain the jaw pose. The jaw local transform is blended with the same timing as the blendshapes.
 

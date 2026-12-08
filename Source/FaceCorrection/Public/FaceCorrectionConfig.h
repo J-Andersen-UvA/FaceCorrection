@@ -104,6 +104,7 @@ public:
 
     FName findVisemeId(const FString& phoneme) const;
     static FString normalizePhoneme(const FString& phoneme);
+    static bool hasPhonemeLengthMarker(const FString& phoneme);
     const FFaceCorrectionVisemeDefinition* findViseme(FName visemeId) const;
     TArray<FName> getVisemeIds() const;
 

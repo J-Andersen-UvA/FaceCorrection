@@ -11,6 +11,11 @@ FString UFaceCorrectionConfig::normalizePhoneme(const FString& phoneme)
     return normalized;
 }
 
+bool UFaceCorrectionConfig::hasPhonemeLengthMarker(const FString& phoneme)
+{
+    return phoneme.EndsWith(TEXT("\u02D0")) || phoneme.EndsWith(TEXT(":"));
+}
+
 FName UFaceCorrectionConfig::findVisemeId(const FString& phoneme) const
 {
     const FString normalized = normalizePhoneme(phoneme);
