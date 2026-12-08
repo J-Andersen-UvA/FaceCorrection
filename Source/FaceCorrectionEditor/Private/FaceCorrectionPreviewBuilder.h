@@ -6,7 +6,21 @@
 class UAnimSequence;
 class UFaceCorrectionConfig;
 class UFaceCorrectionRuleSet;
+struct FFaceCorrectionVisemeDefinition;
 struct FFaceCorrectionRuleDefinition;
+
+struct FFaceCorrectionPlosiveGesture
+{
+    int32 visemeIndex = INDEX_NONE;
+    int32 boundaryFrame = 0;
+    int32 pressureStartFrame = 0;
+    int32 releaseFrame = 0;
+    int32 settleFrame = 0;
+    const FFaceCorrectionVisemeDefinition* definition = nullptr;
+
+    float evaluateWeight(double frame) const;
+    float applyToCurve(FName curve, double frame, float baseValue) const;
+};
 
 struct FFaceCorrectionTongueGesture
 {
@@ -38,6 +52,14 @@ public:
     static TArray<double> getDurationScales(
         const UFaceCorrectionRuleSet* ruleSet,
         const FFaceCorrectionWordBlock& word);
+
+    static TArray<FFaceCorrectionPlosiveGesture> buildPlosiveGestures(
+        const UFaceCorrectionConfig& config,
+        const FFaceCorrectionWordBlock& word);
+
+    static void applyPlosiveBlendTiming(
+        TConstArrayView<FFaceCorrectionPlosiveGesture> gestures,
+        FFaceCorrectionWordBlock& word);
 
     static TArray<FFaceCorrectionTongueGesture> buildTongueGestures(
         const UFaceCorrectionConfig& config,

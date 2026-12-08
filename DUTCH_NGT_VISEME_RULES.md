@@ -97,6 +97,10 @@ The single-frame `bp` viseme pose already has closed lips. At the end of the `bp
 /b, p/ → closed bp pose → visible pressure on release
 ```
 
+In **Visemes → bp**, set **Plosive Pressure Targets** for the shape of the lips while they are sealed and **Plosive Release Targets** for the brief movement after they open. Include those channels in **Apply To Blendshapes**. The rule uses **Add Articulation** with the output `plosiveRelease` and is enabled by default for `/b/` and `/p/` in the bundled ruleset.
+
+Click `bp` to show **Pressure Start**, **Release**, and **Settle**. All three diamonds move with the block’s upper right timing triangle. The middle-height Release diamond controls when the lips start moving toward the next pose. The plosive curve remains visible in gray when another gesture is selected. In `plaag`, click `/l/` to switch to the tongue diamonds, whose peak reaches the top of the graph.
+
 ### Rule 8: Map phonemes to viseme poses
 
 We define a mapping from every phoneme to a viseme pose. In other words:

@@ -56,7 +56,11 @@ Set its Piper voice profile. In the config Details panel, click `Populate Viseme
 
 Create a Data Asset using `FaceCorrectionRuleSet` and assign it to `Mouthing Rule Set` in the Mouth Correction config. Keep a rule `Enabled` and tick `Enabled by Default` to evaluate it automatically against each viseme in the preview and bake. Right-click a word or viseme and open `Block Mouthing Rules` to turn a default rule off for that block. Turning it off on the word turns it off for all of its visemes. Use `Add Rule` for manual assignments. Default rules run in ruleset order, followed by rules manually assigned to the word and then the viseme.
 
-Automatic evaluation supports duration scaling, animation variants and procedural L tongue motion. `Scale Duration` multiplies a viseme’s share of the word duration when laying out the word. To use a named alternative animation, add an `Assign Animation Variant` action and set `Animation Variant` to the key in `Alternative Animations`. See [the relaxed final n example](DUTCH_NGT_VISEME_RULES.md#rule-12-use-a-relaxed-pose-for-word-final-n).
+Automatic evaluation supports duration scaling, animation variants, procedural L tongue motion, and BP plosive release. `Scale Duration` multiplies a viseme’s share of the word duration when laying out the word. To use a named alternative animation, add an `Assign Animation Variant` action and set `Animation Variant` to the key in `Alternative Animations`. See [the relaxed final n example](DUTCH_NGT_VISEME_RULES.md#rule-12-use-a-relaxed-pose-for-word-final-n).
+
+For plosive timing, the design reference describes the closure, pressure buildup, and release of oral stops. [“Stop articulations”, *Principles of Phonetics*, Cambridge University Press](https://www.cambridge.org/core/books/abs/principles-of-phonetics/stop-articulations/C811DF5E419CF3807CD06980A37EF622)
+
+Set **Plosive Pressure Targets** and **Plosive Release Targets** on the `bp` viseme and include those channels in **Apply To Blendshapes**. Click the `bp` block to edit its three timing diamonds. [BP plosive release setup](DUTCH_NGT_VISEME_RULES.md#rule-7-bp-has-a-plosive-release)
 
 Add the mouth curves that Mouth Correction is allowed to replace to `Apply To Blendshapes`. Curves outside this allowlist remain unchanged. Set `Jaw Bone` when the recorded viseme animations also contain the jaw pose. The jaw local transform is blended with the same timing as the blendshapes.
 
@@ -65,6 +69,10 @@ Under `Timeline`, set `Word Blend In Curve` and `Word Blend Out Curve` independe
 Rule 2 uses the average of the available `Apply To Blendshapes` curves on the source animation to suggest mouthing length. Set `Timeline → Mouthing Activity Threshold` in the config (default `0.05`). Frames below the threshold use the hand timeline's gap color. Frames at or above it keep the lane's regular color. Drag across the suggested range to set the word's duration. See [the mouthing rules](DUTCH_NGT_VISEME_RULES.md#rule-2-preserve-the-original-mouthing-duration-and-sequence).
 
 Open HandposeTimeline, click `Mouth Correction`, choose the config in the settings menu, enable the timeline and click an empty part of the lane to insert a word. Drag the handle beside a review row to rearrange it. Selecting a word expands its influence graph. The first viseme curve shows the word blend-in, the last curve shows the word blend-out, and adjacent child visemes crossfade at their shared border. Drag a white timing triangle to move a shared border. Drag the two colored triangles beneath a crossfade to control its transition range. Right-click a transition handle to choose its interpolation type. The shared ruler above the scrollable lanes scrubs the preview animation and displays the trim range. Loading another animation clears the current Mouth Correction words. Select a word and press `Delete` to remove it.
+
+## Limitations
+
+Mouth Correction uses a shared set of visemes and timing rules across delivery styles. Whispering, screaming, muttering, mumbling, speaking while intoxicated, and singing may need manual adjustments to the pose, timing, and emphasis.
 
 ## Dependencies
 

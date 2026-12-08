@@ -59,6 +59,8 @@ constexpr float transitionHandleCenterY = 141.0f;
 constexpr float mouthBlendHandleRowTop = (influenceGraphBottom + transitionHandleCenterY) * 0.5f;
 constexpr int32 influenceCurveSamples = 48;
 constexpr FLinearColor tongueCurveColor(0.27f, 0.94f, 0.72f, 1.0f);
+constexpr FLinearColor plosiveCurveColor(1.0f, 0.67f, 0.28f, 1.0f);
+constexpr FLinearColor inactiveGestureColor(0.52f, 0.52f, 0.55f, 0.82f);
 
 int32 getBaseVisemeDuration(const UFaceCorrectionConfig& config, const FName visemeId)
 {
@@ -490,28 +492,9 @@ public:
                 [
                     SNew(SButton)
                     .Text(FText::FromString(TEXT("Continue")))
-                    .IsEnabled_Lambda([this]()
-                    {
-                        return !items.IsEmpty() &&
-                            (selectedDuration == INDEX_NONE || items.Num() <= selectedDuration);
-                    })
-                    .OnClicked_Lambda([this]()
-                    {
-                        for (FFaceCorrectionReviewItem& item : items)
-                        {
-                            item.phoneme.TrimStartAndEndInline();
-                            if (item.phoneme.IsEmpty())
-                            {
-                                item.phoneme = TEXT("manual");
-                            }
-                        }
-                        onContinue(items);
-                        if (const TSharedPtr<SWindow> window = ownerWindow.Pin())
-                        {
-                            window->RequestDestroyWindow();
-                        }
-                        return FReply::Handled();
-                    })
+                    .ToolTipText(FText::FromString(TEXT("Continue (Enter)")))
+                    .IsEnabled(this, &SFaceCorrectionReviewWidget::canContinue)
+                    .OnClicked(this, &SFaceCorrectionReviewWidget::continueReview)
                 ]
             ]
         ];
@@ -523,7 +506,47 @@ public:
         ruleTooltips = describeRules(items);
     }
 
+    virtual bool SupportsKeyboardFocus() const override
+    {
+        return true;
+    }
+
+    virtual FReply OnPreviewKeyDown(const FGeometry& geometry, const FKeyEvent& event) override
+    {
+        if (event.GetKey() == EKeys::Enter && !FSlateApplication::Get().AnyMenusVisible())
+        {
+            return event.IsRepeat() ? FReply::Handled() : continueReview();
+        }
+        return SCompoundWidget::OnPreviewKeyDown(geometry, event);
+    }
+
 private:
+    bool canContinue() const
+    {
+        return !items.IsEmpty() && (selectedDuration == INDEX_NONE || items.Num() <= selectedDuration);
+    }
+
+    FReply continueReview()
+    {
+        const TSharedPtr<SWindow> window = ownerWindow.Pin();
+        if (!window || !canContinue())
+        {
+            return FReply::Handled();
+        }
+        ownerWindow.Reset();
+        for (FFaceCorrectionReviewItem& item : items)
+        {
+            item.phoneme.TrimStartAndEndInline();
+            if (item.phoneme.IsEmpty())
+            {
+                item.phoneme = TEXT("manual");
+            }
+        }
+        onContinue(items);
+        window->RequestDestroyWindow();
+        return FReply::Handled();
+    }
+
     TSharedRef<SWidget> makeVisemeMenu(const int32 itemIndex)
     {
         FMenuBuilder menu(true, nullptr);
@@ -979,7 +1002,10 @@ public:
                 continue;
             }
 
-            const auto tongueGestures = getTongueGestures(*extension, word);
+            const auto plosiveGestures = getPlosiveGestures(*extension, word);
+            FFaceCorrectionWordBlock mouthWord = word;
+            FFaceCorrectionPreviewBuilder::applyPlosiveBlendTiming(plosiveGestures, mouthWord);
+            const auto tongueGestures = getTongueGestures(*extension, mouthWord);
             drawBox(
                 1,
                 blendLeft,
@@ -1007,7 +1033,7 @@ public:
             {
                 double curveStart = visemeIndex == 0
                     ? word.blendStartFrame
-                    : word.transitions[visemeIndex - 1].blendStartFrame;
+                    : mouthWord.transitions[visemeIndex - 1].blendStartFrame;
                 double curveEnd = visemeIndex == word.visemes.Num() - 1
                     ? word.blendEndFrame
                     : word.transitions[visemeIndex].blendEndFrame;
@@ -1032,7 +1058,7 @@ public:
                         ? word.evaluateWeight(frame, config->wordBlendInCurve, config->wordBlendOutCurve)
                         : word.evaluateWeight(frame);
                     const float influence = evaluateVisemeInfluence(
-                        word,
+                        mouthWord,
                         tongueGestures,
                         visemeIndex,
                         frame,
@@ -1060,7 +1086,12 @@ public:
             for (const FFaceCorrectionTongueGesture& gesture : tongueGestures)
             {
                 drawTongueGesture(
-                    gesture, showTongueHandles(word, gesture, tongueGestures.Num()),
+                    gesture, isGestureSelected(word, gesture.visemeIndex),
+                    wordIndex, timeline, geometry, *brush, elements, layer);
+            }
+            for (const FFaceCorrectionPlosiveGesture& gesture : plosiveGestures)
+            {
+                drawPlosiveGesture(gesture, isGestureSelected(word, gesture.visemeIndex),
                     wordIndex, timeline, geometry, *brush, elements, layer);
             }
 
@@ -1173,7 +1204,7 @@ public:
 
                 const float startSize = startHovered ? 16.0f : 13.0f;
                 const float endSize = endHovered ? 16.0f : 13.0f;
-                if (startColorIndex != INDEX_NONE)
+                if (startColorIndex != INDEX_NONE && !hasPlosiveRelease(plosiveGestures, transitionIndex))
                 {
                     paintTriangle(
                         FVector2D(transitionLeft + startSize * 0.6f, transitionHandleCenterY),
@@ -1232,7 +1263,7 @@ public:
             {
                 return FReply::Unhandled();
             }
-            selectTongueViseme(*extension, hit);
+            selectGestureViseme(*extension, hit);
             extension->selectWord(hit.wordIndex);
             const TWeakPtr<FFaceCorrectionTimelineExtension> weakOwner = owner;
             FMenuBuilder menu(true, nullptr);
@@ -1341,7 +1372,7 @@ public:
             return FReply::Handled().CaptureMouse(SharedThis(this));
         }
 
-        selectTongueViseme(*extension, hit);
+        selectGestureViseme(*extension, hit);
         extension->selectWord(hit.wordIndex);
         if (hit.handle == EHandle::SelectOnly)
         {
@@ -1509,11 +1540,16 @@ private:
         TongueLift,
         TonguePeak,
         TongueHoldEnd,
-        TongueRelease
+        TongueRelease,
+        PlosivePressureStart,
+        PlosiveRelease,
+        PlosiveSettle
     };
 
     static constexpr EHandle tongueHandles[] = {
         EHandle::TongueLift, EHandle::TonguePeak, EHandle::TongueHoldEnd, EHandle::TongueRelease};
+    static constexpr EHandle plosiveHandles[] = {
+        EHandle::PlosivePressureStart, EHandle::PlosiveRelease, EHandle::PlosiveSettle};
 
     static bool isTongueHandle(const EHandle handle)
     {
@@ -1534,6 +1570,24 @@ private:
         const UFaceCorrectionConfig* config = extension.getConfig();
         return config ? FFaceCorrectionPreviewBuilder::buildTongueGestures(*config, word)
                       : TArray<FFaceCorrectionTongueGesture>();
+    }
+
+    static TArray<FFaceCorrectionPlosiveGesture> getPlosiveGestures(
+        const FFaceCorrectionTimelineExtension& extension,
+        const FFaceCorrectionWordBlock& word)
+    {
+        const UFaceCorrectionConfig* config = extension.getConfig();
+        return config ? FFaceCorrectionPreviewBuilder::buildPlosiveGestures(*config, word)
+                      : TArray<FFaceCorrectionPlosiveGesture>();
+    }
+
+    static bool hasPlosiveRelease(
+        TConstArrayView<FFaceCorrectionPlosiveGesture> gestures, const int32 visemeIndex)
+    {
+        return gestures.ContainsByPredicate([visemeIndex](const FFaceCorrectionPlosiveGesture& gesture)
+        {
+            return gesture.visemeIndex == visemeIndex;
+        });
     }
 
     void addTongueHoldMenuEntry(
@@ -1620,22 +1674,19 @@ private:
         return startHandle ? transitionIndex + 1 : transitionIndex;
     }
 
-    void selectTongueViseme(const FFaceCorrectionTimelineExtension& extension, const FHit& hit)
+    void selectGestureViseme(const FFaceCorrectionTimelineExtension& extension, const FHit& hit)
     {
         if (hit.handle == EHandle::WordMove || hit.handle == EHandle::SelectOnly)
         {
             const auto& visemes = extension.getWords()[hit.wordIndex].visemes;
-            selectedTongueVisemeId = visemes.IsValidIndex(hit.visemeIndex)
+            selectedGestureVisemeId = visemes.IsValidIndex(hit.visemeIndex)
                 ? visemes[hit.visemeIndex].blockId : FGuid();
         }
     }
 
-    bool showTongueHandles(
-        const FFaceCorrectionWordBlock& word,
-        const FFaceCorrectionTongueGesture& gesture,
-        const int32 gestureCount) const
+    bool isGestureSelected(const FFaceCorrectionWordBlock& word, const int32 visemeIndex) const
     {
-        return gestureCount == 1 || word.visemes[gesture.visemeIndex].blockId == selectedTongueVisemeId;
+        return word.visemes[visemeIndex].blockId == selectedGestureVisemeId;
     }
 
     static FVector2D getTongueHandleCenter(
@@ -1656,6 +1707,77 @@ private:
         }
     }
 
+    static void drawGestureCurve(
+        const TConstArrayView<int32> frames,
+        const TFunctionRef<float(double)> evaluateWeight,
+        const float peakY,
+        const FLinearColor color,
+        const float dashLength,
+        const FHandposeTimelineExtensionContext& timeline,
+        const FGeometry& geometry,
+        FSlateWindowElementList& elements,
+        const int32 layer)
+    {
+        TArray<FVector2f> curve;
+        for (int32 index = 1; index < frames.Num(); ++index)
+        {
+            const int32 from = frames[index - 1];
+            const int32 to = frames[index];
+            if (from >= to)
+            {
+                continue;
+            }
+            for (int32 sample = curve.IsEmpty() ? 0 : 1; sample <= influenceCurveSamples / 2; ++sample)
+            {
+                const double frame = FMath::Lerp(
+                    static_cast<double>(from), static_cast<double>(to),
+                    static_cast<double>(sample) / (influenceCurveSamples / 2));
+                curve.Emplace(timeline.getOffsetAtFrame(frame),
+                    FMath::Lerp(influenceGraphBottom, peakY, evaluateWeight(frame)));
+            }
+        }
+        if (curve.Num() >= 2)
+        {
+            FSlateDrawElement::MakeDashedLines(elements, layer + 5, geometry.ToPaintGeometry(),
+                MoveTemp(curve), ESlateDrawEffect::None, color, 2.0f, dashLength);
+        }
+    }
+
+    void drawGestureDiamond(
+        const FHit& marker,
+        const FVector2D center,
+        const FLinearColor markerColor,
+        const TCHAR* label,
+        const FGeometry& geometry,
+        const FSlateBrush& brush,
+        FSlateWindowElementList& elements,
+        const int32 layer) const
+    {
+        const auto matches = [&marker](const FHit& hit)
+        {
+            return hit.wordIndex == marker.wordIndex && hit.visemeIndex == marker.visemeIndex && hit.handle == marker.handle;
+        };
+        const bool highlighted = matches(hover) || matches(drag);
+        const double radius = highlighted ? 7.0 : 5.0;
+        const FLinearColor color = highlighted ? FLinearColor::White : markerColor;
+        const FVector2D left = center - FVector2D(radius, 0.0);
+        const FVector2D right = center + FVector2D(radius, 0.0);
+        paintTriangle(left, center - FVector2D(0.0, radius), right,
+            geometry, color, brush, elements, layer + 6);
+        paintTriangle(left, right, center + FVector2D(0.0, radius),
+            geometry, color, brush, elements, layer + 6);
+        if (highlighted)
+        {
+            const double labelX = FMath::Clamp(
+                center.X + 8.0, 0.0, FMath::Max(0.0, geometry.GetLocalSize().X - 115.0));
+            FSlateDrawElement::MakeText(elements, layer + 8,
+                geometry.ToPaintGeometry(FVector2f(115.0f, 16.0f),
+                    FSlateLayoutTransform(FVector2f(labelX, center.Y - 15.0))),
+                FText::FromString(label), FAppStyle::GetFontStyle(TEXT("SmallFont")),
+                ESlateDrawEffect::None, FLinearColor::White);
+        }
+    }
+
     void drawTongueGesture(
         const FFaceCorrectionTongueGesture& gesture,
         const bool showHandles,
@@ -1666,31 +1788,11 @@ private:
         FSlateWindowElementList& elements,
         const int32 layer) const
     {
-        TArray<FVector2f> curve;
-        const auto addRamp = [&curve, &gesture, &timeline](const int32 from, const int32 to)
-        {
-            if (from >= to)
-            {
-                return;
-            }
-            for (int32 sample = curve.IsEmpty() ? 0 : 1; sample <= influenceCurveSamples / 2; ++sample)
-            {
-                const double frame = FMath::Lerp(
-                    static_cast<double>(from), static_cast<double>(to),
-                    static_cast<double>(sample) / (influenceCurveSamples / 2));
-                curve.Emplace(timeline.getOffsetAtFrame(frame),
-                    FMath::Lerp(influenceGraphBottom, influenceGraphTop, gesture.evaluateTongueWeight(frame)));
-            }
-        };
-        addRamp(gesture.timing.liftFrame, gesture.timing.peakFrame);
-        addRamp(gesture.timing.peakFrame, gesture.timing.getHoldEndFrame());
-        addRamp(gesture.timing.getHoldEndFrame(), gesture.timing.releaseFrame);
-        if (curve.Num() >= 2)
-        {
-            FSlateDrawElement::MakeDashedLines(elements, layer + 5, geometry.ToPaintGeometry(),
-                MoveTemp(curve), ESlateDrawEffect::None, tongueCurveColor, 2.0f, 5.0f);
-        }
-
+        const int32 frames[] = {gesture.timing.liftFrame, gesture.timing.peakFrame,
+            gesture.timing.getHoldEndFrame(), gesture.timing.releaseFrame};
+        drawGestureCurve(frames, [&gesture](const double frame) { return gesture.evaluateTongueWeight(frame); },
+            influenceGraphTop, showHandles ? tongueCurveColor : inactiveGestureColor, 5.0f,
+            timeline, geometry, elements, layer);
         if (!showHandles)
         {
             return;
@@ -1701,32 +1803,51 @@ private:
             {
                 continue;
             }
-            const FVector2D center = getTongueHandleCenter(gesture, handle, timeline);
-            const bool highlighted =
-                (hover.wordIndex == wordIndex && hover.visemeIndex == gesture.visemeIndex && hover.handle == handle) ||
-                (drag.wordIndex == wordIndex && drag.visemeIndex == gesture.visemeIndex && drag.handle == handle);
-            const double radius = highlighted ? 7.0 : 5.0;
-            const FLinearColor color = highlighted ? FLinearColor::White : tongueCurveColor;
-            const FVector2D left = center - FVector2D(radius, 0.0);
-            const FVector2D right = center + FVector2D(radius, 0.0);
-            paintTriangle(left, center - FVector2D(0.0, radius), right,
-                geometry, color, brush, elements, layer + 6);
-            paintTriangle(left, right, center + FVector2D(0.0, radius),
-                geometry, color, brush, elements, layer + 6);
-            if (highlighted)
-            {
-                const TCHAR* label = handle == EHandle::TongueLift ? TEXT("Tongue lift")
-                    : handle == EHandle::TonguePeak ? TEXT("Tongue peak")
-                    : handle == EHandle::TongueHoldEnd ? TEXT("Tongue hold end") : TEXT("Tongue release");
-                const double labelX = FMath::Clamp(
-                    center.X + 8.0, 0.0, FMath::Max(0.0, geometry.GetLocalSize().X - 100.0));
-                FSlateDrawElement::MakeText(elements, layer + 8,
-                    geometry.ToPaintGeometry(
-                        FVector2f(100.0f, 16.0f),
-                        FSlateLayoutTransform(FVector2f(labelX, center.Y - 15.0))),
-                    FText::FromString(label), FAppStyle::GetFontStyle(TEXT("SmallFont")),
-                    ESlateDrawEffect::None, FLinearColor::White);
-            }
+            const TCHAR* label = handle == EHandle::TongueLift ? TEXT("Tongue lift")
+                : handle == EHandle::TonguePeak ? TEXT("Tongue peak")
+                : handle == EHandle::TongueHoldEnd ? TEXT("Tongue hold end") : TEXT("Tongue release");
+            drawGestureDiamond({wordIndex, gesture.visemeIndex, handle}, getTongueHandleCenter(gesture, handle, timeline),
+                tongueCurveColor, label, geometry, brush, elements, layer);
+        }
+    }
+
+    static FVector2D getPlosiveHandleCenter(
+        const FFaceCorrectionPlosiveGesture& gesture,
+        const EHandle handle,
+        const FHandposeTimelineExtensionContext& timeline)
+    {
+        if (handle == EHandle::PlosiveRelease)
+        {
+            return {timeline.getOffsetAtFrame(gesture.releaseFrame), influenceGraphMiddle};
+        }
+        const int32 frame = handle == EHandle::PlosivePressureStart ? gesture.pressureStartFrame : gesture.settleFrame;
+        return {timeline.getOffsetAtFrame(frame), influenceGraphBottom};
+    }
+
+    void drawPlosiveGesture(
+        const FFaceCorrectionPlosiveGesture& gesture,
+        const bool showHandles,
+        const int32 wordIndex,
+        const FHandposeTimelineExtensionContext& timeline,
+        const FGeometry& geometry,
+        const FSlateBrush& brush,
+        FSlateWindowElementList& elements,
+        const int32 layer) const
+    {
+        const int32 frames[] = {gesture.pressureStartFrame, gesture.releaseFrame, gesture.settleFrame};
+        drawGestureCurve(frames, [&gesture](const double frame) { return gesture.evaluateWeight(frame); },
+            influenceGraphMiddle, showHandles ? plosiveCurveColor : inactiveGestureColor, 3.0f,
+            timeline, geometry, elements, layer);
+        if (!showHandles)
+        {
+            return;
+        }
+        for (const EHandle handle : plosiveHandles)
+        {
+            const TCHAR* label = handle == EHandle::PlosivePressureStart ? TEXT("Pressure start")
+                : handle == EHandle::PlosiveRelease ? TEXT("Plosive release") : TEXT("Settle");
+            drawGestureDiamond({wordIndex, gesture.visemeIndex, handle}, getPlosiveHandleCenter(gesture, handle, timeline),
+                plosiveCurveColor, label, geometry, brush, elements, layer);
         }
     }
 
@@ -1746,19 +1867,32 @@ private:
             {
                 const bool selected =
                     extension->getSelectedWordIndex() == wordIndex;
-                const auto tongueGestures = selected && local.Y >= influenceGraphTop - 8.0f
-                    ? getTongueGestures(*extension, word)
-                    : TArray<FFaceCorrectionTongueGesture>();
-                const bool lowerHandleRow = local.Y >= (tongueGestures.IsEmpty()
+                const bool nearGraph = selected && local.Y >= influenceGraphTop - 8.0f;
+                TArray<FFaceCorrectionPlosiveGesture> plosiveGestures;
+                TArray<FFaceCorrectionTongueGesture> tongueGestures;
+                if (nearGraph)
+                {
+                    plosiveGestures = getPlosiveGestures(*extension, word);
+                    tongueGestures = getTongueGestures(*extension, word);
+                }
+                const bool lowerHandleRow = local.Y >= (tongueGestures.IsEmpty() && plosiveGestures.IsEmpty()
                     ? influenceGraphBottom - 4.0f : mouthBlendHandleRowTop);
-                if (selected && local.Y >= influenceGraphTop - 8.0f &&
-                    !lowerHandleRow)
+                if (nearGraph && !lowerHandleRow)
                 {
                     double bestDistance = 64.0;
-                    FHit tongueHit;
+                    FHit gestureHit;
+                    const auto testDiamond = [&](const FVector2D center, const int32 visemeIndex, const EHandle handle)
+                    {
+                        const double distance = FVector2D::DistSquared(local, center);
+                        if (distance < bestDistance)
+                        {
+                            bestDistance = distance;
+                            gestureHit = {wordIndex, visemeIndex, handle};
+                        }
+                    };
                     for (const FFaceCorrectionTongueGesture& gesture : tongueGestures)
                     {
-                        if (!showTongueHandles(word, gesture, tongueGestures.Num()))
+                        if (!isGestureSelected(word, gesture.visemeIndex))
                         {
                             continue;
                         }
@@ -1769,18 +1903,23 @@ private:
                             {
                                 continue;
                             }
-                            const double distance = FVector2D::DistSquared(
-                                local, getTongueHandleCenter(gesture, handle, timeline));
-                            if (distance < bestDistance)
-                            {
-                                bestDistance = distance;
-                                tongueHit = {wordIndex, gesture.visemeIndex, handle};
-                            }
+                            testDiamond(getTongueHandleCenter(gesture, handle, timeline), gesture.visemeIndex, handle);
                         }
                     }
-                    if (tongueHit.wordIndex != INDEX_NONE)
+                    for (const FFaceCorrectionPlosiveGesture& gesture : plosiveGestures)
                     {
-                        return tongueHit;
+                        if (!isGestureSelected(word, gesture.visemeIndex))
+                        {
+                            continue;
+                        }
+                        for (const EHandle handle : plosiveHandles)
+                        {
+                            testDiamond(getPlosiveHandleCenter(gesture, handle, timeline), gesture.visemeIndex, handle);
+                        }
+                    }
+                    if (gestureHit.wordIndex != INDEX_NONE)
+                    {
+                        return gestureHit;
                     }
                 }
                 const float blendLeft = timeline.getOffsetAtFrame(word.blendStartFrame);
@@ -1855,8 +1994,9 @@ private:
                         const float firstDistance = FMath::Abs(
                             static_cast<float>(local.X) - firstX);
                         if (firstDistance <= bestDistance &&
-                            (boundaryRow || getMouthBlendHandleVisemeIndex(
-                                tongueGestures, word.transitions.Num(), transitionIndex, true) != INDEX_NONE))
+                            (boundaryRow || (!hasPlosiveRelease(plosiveGestures, transitionIndex) &&
+                                getMouthBlendHandleVisemeIndex(tongueGestures, word.transitions.Num(),
+                                    transitionIndex, true) != INDEX_NONE)))
                         {
                             bestDistance = firstDistance;
                             transitionHit = {wordIndex, transitionIndex, firstHandle};
@@ -2099,6 +2239,38 @@ private:
             }
             break;
         }
+        case EHandle::PlosivePressureStart:
+        case EHandle::PlosiveRelease:
+        case EHandle::PlosiveSettle:
+        {
+            const auto gestures = getPlosiveGestures(*extension, originalWord);
+            const FFaceCorrectionPlosiveGesture* gesture = gestures.FindByPredicate([this](const FFaceCorrectionPlosiveGesture& candidate)
+            {
+                return candidate.visemeIndex == drag.visemeIndex;
+            });
+            if (gesture == nullptr || delta == 0)
+            {
+                break;
+            }
+            FFaceCorrectionVisemeBlock& viseme = draftWord.visemes[drag.visemeIndex];
+            FFaceCorrectionPlosiveTiming& timing = viseme.plosiveTiming;
+            if (drag.handle == EHandle::PlosivePressureStart)
+            {
+                timing.pressureStartOffset = FMath::Clamp(gesture->pressureStartFrame + delta,
+                    viseme.startFrame, gesture->releaseFrame) - gesture->boundaryFrame;
+            }
+            else if (drag.handle == EHandle::PlosiveRelease)
+            {
+                timing.releaseOffset = FMath::Clamp(gesture->releaseFrame + delta, gesture->pressureStartFrame,
+                    FMath::Min(gesture->boundaryFrame, gesture->settleFrame)) - gesture->boundaryFrame;
+            }
+            else
+            {
+                timing.settleOffset = FMath::Clamp(gesture->settleFrame + delta,
+                    gesture->releaseFrame, draftWord.blendEndFrame) - gesture->boundaryFrame;
+            }
+            break;
+        }
         case EHandle::VisemeBoundary:
         case EHandle::TransitionStart:
         case EHandle::TransitionEnd:
@@ -2172,7 +2344,7 @@ private:
     }
 
     TWeakPtr<FFaceCorrectionTimelineExtension> owner;
-    FGuid selectedTongueVisemeId;
+    FGuid selectedGestureVisemeId;
     TWeakObjectPtr<UObject> activityModel;
     TArray<FName> activityCurveNames;
     TArray<TRange<int32>> lowActivityRanges;
@@ -2213,7 +2385,9 @@ void FFaceCorrectionTimelineExtension::onAssetPropertyChanged(UObject* object, F
         const FName property = event.GetMemberPropertyName();
         if (!words.IsEmpty() && (property.IsNone() ||
             property == GET_MEMBER_NAME_CHECKED(UFaceCorrectionConfig, wordBlendInCurve) ||
-            property == GET_MEMBER_NAME_CHECKED(UFaceCorrectionConfig, wordBlendOutCurve)))
+            property == GET_MEMBER_NAME_CHECKED(UFaceCorrectionConfig, wordBlendOutCurve) ||
+            property == GET_MEMBER_NAME_CHECKED(UFaceCorrectionConfig, visemes) ||
+            property == GET_MEMBER_NAME_CHECKED(UFaceCorrectionConfig, applyToBlendshapes)))
         {
             wordsChanged();
         }
@@ -3177,7 +3351,7 @@ void FFaceCorrectionTimelineExtension::openRulesForBlock(
         [
             SNew(STextBlock)
             .Text(FText::FromString(
-                TEXT("Duration, animation variant and L tongue rules take effect when their conditions match. Uncheck a default rule here to turn it off for this block.")))
+                TEXT("Duration, animation variant, L tongue, and BP release rules take effect when their conditions match. Uncheck a default rule here to turn it off for this block.")))
             .ColorAndOpacity(FSlateColor::UseSubduedForeground())
             .AutoWrapText(true)
         ]
@@ -3493,6 +3667,7 @@ void FFaceCorrectionTimelineExtension::openReview(
                 }
             });
     window->SetContent(review);
+    window->SetWidgetToFocusOnActivate(review);
     refreshReviewRules = FSimpleDelegate::CreateSP(review, &SFaceCorrectionReviewWidget::refreshRuleIndicators);
     window->SetOnWindowClosed(FOnWindowClosed::CreateLambda(
         [weak, weakWindow](const TSharedRef<SWindow>&)

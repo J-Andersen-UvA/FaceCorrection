@@ -370,6 +370,103 @@ TArray<double> FFaceCorrectionPreviewBuilder::getDurationScales(
     return scales;
 }
 
+float FFaceCorrectionPlosiveGesture::evaluateWeight(const double frame) const
+{
+    if (frame < pressureStartFrame || frame > settleFrame)
+    {
+        return 0.0f;
+    }
+    if (frame < releaseFrame)
+    {
+        return FMath::SmoothStep(static_cast<double>(pressureStartFrame),
+            static_cast<double>(releaseFrame), frame);
+    }
+    if (frame == releaseFrame)
+    {
+        return 1.0f;
+    }
+    return 1.0f - FMath::SmoothStep(static_cast<double>(releaseFrame),
+        static_cast<double>(settleFrame), frame);
+}
+
+float FFaceCorrectionPlosiveGesture::applyToCurve(
+    const FName curve, const double frame, const float baseValue) const
+{
+    const float weight = evaluateWeight(frame);
+    if (weight <= 0.0f)
+    {
+        return baseValue;
+    }
+    const float* pressure = definition->plosivePressureTargets.Find(curve);
+    const float* release = definition->plosiveReleaseTargets.Find(curve);
+    if (pressure == nullptr && release == nullptr)
+    {
+        return baseValue;
+    }
+    const float handoff = FMath::Clamp(static_cast<float>(frame - releaseFrame), 0.0f, 1.0f);
+    const float target = FMath::Lerp(pressure ? *pressure : baseValue, release ? *release : baseValue, handoff);
+    return FMath::Lerp(baseValue, target, weight);
+}
+
+TArray<FFaceCorrectionPlosiveGesture> FFaceCorrectionPreviewBuilder::buildPlosiveGestures(
+    const UFaceCorrectionConfig& config,
+    const FFaceCorrectionWordBlock& word)
+{
+    TArray<FFaceCorrectionPlosiveGesture> gestures;
+    const UFaceCorrectionRuleSet* ruleSet = config.mouthingRuleSet.LoadSynchronous();
+    if (ruleSet == nullptr)
+    {
+        return gestures;
+    }
+    for (int32 index = 0; index < word.visemes.Num(); ++index)
+    {
+        const FFaceCorrectionVisemeBlock& block = word.visemes[index];
+        const FString phoneme = UFaceCorrectionConfig::normalizePhoneme(block.sourcePhoneme);
+        if (block.isNull(config.nullVisemeId) || (phoneme != TEXT("b") && phoneme != TEXT("p")))
+        {
+            continue;
+        }
+        const FFaceCorrectionVisemeDefinition* definition = config.findViseme(block.visemeId);
+        if (definition == nullptr || !matchingRules(ruleSet, word, index).ContainsByPredicate(
+            [](const FFaceCorrectionRuleDefinition* rule)
+            {
+                return rule->actions.ContainsByPredicate([](const FFaceCorrectionRuleAction& action)
+                {
+                    return action.actionType == EFaceCorrectionRuleActionType::AddArticulation &&
+                        action.outputValues.Contains(TEXT("plosiveRelease"));
+                });
+            }))
+        {
+            continue;
+        }
+        FFaceCorrectionPlosiveGesture& gesture = gestures.AddDefaulted_GetRef();
+        gesture.visemeIndex = index;
+        gesture.definition = definition;
+        gesture.boundaryFrame = word.transitions.IsValidIndex(index)
+            ? word.transitions[index].boundaryFrame : block.endFrame + 1;
+        gesture.releaseFrame = FMath::Clamp(gesture.boundaryFrame + block.plosiveTiming.releaseOffset,
+            block.startFrame, FMath::Min(gesture.boundaryFrame, word.blendEndFrame));
+        gesture.pressureStartFrame = FMath::Clamp(gesture.boundaryFrame + block.plosiveTiming.pressureStartOffset,
+            block.startFrame, gesture.releaseFrame);
+        gesture.settleFrame = FMath::Clamp(gesture.boundaryFrame + block.plosiveTiming.settleOffset,
+            gesture.releaseFrame, word.blendEndFrame);
+    }
+    return gestures;
+}
+
+void FFaceCorrectionPreviewBuilder::applyPlosiveBlendTiming(
+    const TConstArrayView<FFaceCorrectionPlosiveGesture> gestures,
+    FFaceCorrectionWordBlock& word)
+{
+    for (const FFaceCorrectionPlosiveGesture& gesture : gestures)
+    {
+        if (word.transitions.IsValidIndex(gesture.visemeIndex))
+        {
+            word.transitions[gesture.visemeIndex].blendStartFrame = gesture.releaseFrame;
+        }
+    }
+}
+
 bool FFaceCorrectionTongueGesture::coversMouthFrame(const double frame) const
 {
     return frame >= mouthStartFrame && frame <= mouthEndFrame;
@@ -557,9 +654,13 @@ UAnimSequence* FFaceCorrectionPreviewBuilder::apply(
     TMap<FSoftObjectPath, int32> poseByAnimation;
     TArray<TArray<int32>> wordPoseIndices;
     TArray<TArray<FFaceCorrectionTongueGesture>> wordTongueGestures;
+    TArray<TArray<FFaceCorrectionPlosiveGesture>> wordPlosiveGestures;
+    TArray<FFaceCorrectionWordBlock> mouthWords = words;
     wordPoseIndices.Reserve(words.Num());
-    for (const FFaceCorrectionWordBlock& word : words)
+    for (FFaceCorrectionWordBlock& word : mouthWords)
     {
+        const auto& plosives = wordPlosiveGestures.Add_GetRef(buildPlosiveGestures(config, word));
+        applyPlosiveBlendTiming(plosives, word);
         wordTongueGestures.Add(buildTongueGestures(config, word));
         TArray<int32>& poseIndices = wordPoseIndices.AddDefaulted_GetRef();
         poseIndices.Reserve(word.visemes.Num());
@@ -686,7 +787,7 @@ UAnimSequence* FFaceCorrectionPreviewBuilder::apply(
 
         for (int32 wordIndex = 0; wordIndex < words.Num(); ++wordIndex)
         {
-            const FFaceCorrectionWordBlock& word = words[wordIndex];
+            const FFaceCorrectionWordBlock& word = mouthWords[wordIndex];
             if (word.visemes.IsEmpty())
             {
                 continue;
@@ -714,6 +815,10 @@ UAnimSequence* FFaceCorrectionPreviewBuilder::apply(
                     blend,
                     poses,
                     curveName);
+                for (const FFaceCorrectionPlosiveGesture& gesture : wordPlosiveGestures[wordIndex])
+                {
+                    targetValue = gesture.applyToCurve(curveName, frame, targetValue);
+                }
                 float tongueWeight = 0.0f;
                 float tongueTarget = targetValue;
                 for (const FFaceCorrectionTongueGesture& gesture : wordTongueGestures[wordIndex])
@@ -809,7 +914,7 @@ UAnimSequence* FFaceCorrectionPreviewBuilder::apply(
         }
         for (int32 wordIndex = 0; wordIndex < words.Num(); ++wordIndex)
         {
-            const FFaceCorrectionWordBlock& word = words[wordIndex];
+            const FFaceCorrectionWordBlock& word = mouthWords[wordIndex];
             if (word.visemes.IsEmpty())
             {
                 continue;

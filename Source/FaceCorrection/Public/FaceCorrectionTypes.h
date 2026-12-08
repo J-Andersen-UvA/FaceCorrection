@@ -69,6 +69,21 @@ struct FACECORRECTION_API FFaceCorrectionTongueTiming
     int32 getHoldEndFrame() const { return FMath::Max(peakFrame, holdEndFrame); }
 };
 
+USTRUCT()
+struct FACECORRECTION_API FFaceCorrectionPlosiveTiming
+{
+    GENERATED_BODY()
+
+    UPROPERTY()
+    int32 pressureStartOffset = -2;
+
+    UPROPERTY()
+    int32 releaseOffset = 0;
+
+    UPROPERTY()
+    int32 settleOffset = 3;
+};
+
 USTRUCT(BlueprintType)
 struct FACECORRECTION_API FFaceCorrectionVisemeBlock
 {
@@ -105,6 +120,9 @@ struct FACECORRECTION_API FFaceCorrectionVisemeBlock
 
     UPROPERTY()
     FFaceCorrectionTongueTiming lTongueTiming;
+
+    UPROPERTY()
+    FFaceCorrectionPlosiveTiming plosiveTiming;
 
     bool isValid() const;
     bool isNull(FName nullVisemeId) const;
