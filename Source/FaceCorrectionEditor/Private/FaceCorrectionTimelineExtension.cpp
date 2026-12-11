@@ -1369,6 +1369,7 @@ public:
             insertionAnimation = timeline.animation;
             insertionAnchor = getInsertionBoundary(timeline, local.X);
             insertionCursor = insertionAnchor;
+            scrubInsertionBoundary(timeline, insertionCursor);
             return FReply::Handled().CaptureMouse(SharedThis(this));
         }
 
@@ -1421,8 +1422,17 @@ public:
         const float x = local.X;
         if (insertionAnchor != INDEX_NONE)
         {
-            insertionCursor = getInsertionBoundary(extension->getContext(), x);
-            Invalidate(EInvalidateWidgetReason::Paint);
+            const auto& timeline = extension->getContext();
+            if (insertionAnimation.IsValid() && timeline.animation == insertionAnimation)
+            {
+                const int32 boundary = getInsertionBoundary(timeline, x);
+                if (boundary != insertionCursor)
+                {
+                    insertionCursor = boundary;
+                    scrubInsertionBoundary(timeline, insertionCursor);
+                    Invalidate(EInvalidateWidgetReason::Paint);
+                }
+            }
             return FReply::Handled();
         }
         if (drag.wordIndex == INDEX_NONE)
@@ -1454,6 +1464,10 @@ public:
                 const auto& timeline = extension->getContext();
                 const float x = geometry.AbsoluteToLocal(event.GetScreenSpacePosition()).X;
                 const int32 end = getInsertionBoundary(timeline, x);
+                if (end != insertionCursor)
+                {
+                    scrubInsertionBoundary(timeline, end);
+                }
                 extension->insertWordAtFrame(
                     FMath::Min(FMath::Min(anchor, end), timeline.lastFrame),
                     end == anchor ? INDEX_NONE : FMath::Abs(end - anchor));
@@ -2095,6 +2109,15 @@ private:
         return FMath::Clamp(
             FMath::RoundToInt(offset / FMath::Max(timeline.pixelsPerFrame, UE_SMALL_NUMBER)),
             0, timeline.lastFrame + 1);
+    }
+
+    static void scrubInsertionBoundary(const FHandposeTimelineExtensionContext& timeline, const int32 boundary)
+    {
+        const TFunction<void(int32)> scrub = timeline.scrubToFrame;
+        if (scrub)
+        {
+            scrub(FMath::Min(boundary, timeline.lastFrame));
+        }
     }
 
     int32 getDragFrame(
