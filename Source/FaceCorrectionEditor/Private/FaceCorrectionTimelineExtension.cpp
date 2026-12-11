@@ -1204,7 +1204,7 @@ public:
 
                 const float startSize = startHovered ? 16.0f : 13.0f;
                 const float endSize = endHovered ? 16.0f : 13.0f;
-                if (startColorIndex != INDEX_NONE && !hasPlosiveRelease(plosiveGestures, transitionIndex))
+                if (startColorIndex != INDEX_NONE && !hasLinkedPlosiveRelease(plosiveGestures, transitionIndex))
                 {
                     paintTriangle(
                         FVector2D(transitionLeft + startSize * 0.6f, transitionHandleCenterY),
@@ -1581,12 +1581,12 @@ private:
                       : TArray<FFaceCorrectionPlosiveGesture>();
     }
 
-    static bool hasPlosiveRelease(
+    static bool hasLinkedPlosiveRelease(
         TConstArrayView<FFaceCorrectionPlosiveGesture> gestures, const int32 visemeIndex)
     {
         return gestures.ContainsByPredicate([visemeIndex](const FFaceCorrectionPlosiveGesture& gesture)
         {
-            return gesture.visemeIndex == visemeIndex;
+            return gesture.visemeIndex == visemeIndex && gesture.drivesMouthBlend;
         });
     }
 
@@ -1834,7 +1834,8 @@ private:
         FSlateWindowElementList& elements,
         const int32 layer) const
     {
-        const int32 frames[] = {gesture.pressureStartFrame, gesture.releaseFrame, gesture.settleFrame};
+        const int32 frames[] = {gesture.pressureStartFrame, gesture.releaseFrame,
+            gesture.getReturnStartFrame(), gesture.settleFrame};
         drawGestureCurve(frames, [&gesture](const double frame) { return gesture.evaluateWeight(frame); },
             influenceGraphMiddle, showHandles ? plosiveCurveColor : inactiveGestureColor, 3.0f,
             timeline, geometry, elements, layer);
@@ -1994,7 +1995,7 @@ private:
                         const float firstDistance = FMath::Abs(
                             static_cast<float>(local.X) - firstX);
                         if (firstDistance <= bestDistance &&
-                            (boundaryRow || (!hasPlosiveRelease(plosiveGestures, transitionIndex) &&
+                            (boundaryRow || (!hasLinkedPlosiveRelease(plosiveGestures, transitionIndex) &&
                                 getMouthBlendHandleVisemeIndex(tongueGestures, word.transitions.Num(),
                                     transitionIndex, true) != INDEX_NONE)))
                         {
@@ -2116,12 +2117,12 @@ private:
         }
         const int32 delta = frame - dragFrame;
         draftWord = originalWord;
-        const auto preservePlosiveSpacing = [this, &extension](const int32 visemeIndex)
+        const auto preservePlosiveSpacing = [this, &extension](const int32 visemeIndex, const int32 blendPeakDelta = 0)
         {
             FFaceCorrectionPlosiveTiming& timing = draftWord.visemes[visemeIndex].plosiveTiming;
             const bool automaticStart = timing.pressureStartOffset == FFaceCorrectionPlosiveTiming::automaticOffset;
             const bool automaticSettle = timing.settleOffset == FFaceCorrectionPlosiveTiming::automaticOffset;
-            if (!automaticStart && !automaticSettle)
+            if (!automaticStart && !automaticSettle && blendPeakDelta == 0)
             {
                 return;
             }
@@ -2130,7 +2131,7 @@ private:
             {
                 return candidate.visemeIndex == visemeIndex;
             });
-            if (gesture == nullptr)
+            if (gesture == nullptr || (blendPeakDelta != 0 && gesture->drivesMouthBlend))
             {
                 return;
             }
@@ -2142,6 +2143,12 @@ private:
             {
                 timing.settleOffset = gesture->settleFrame - gesture->boundaryFrame;
             }
+            timing.pressureStartOffset += blendPeakDelta;
+            if (timing.releaseOffset != FFaceCorrectionPlosiveTiming::automaticOffset)
+            {
+                timing.releaseOffset += blendPeakDelta;
+            }
+            timing.settleOffset += blendPeakDelta;
         };
         switch (drag.handle)
         {
@@ -2292,8 +2299,10 @@ private:
             }
             else if (drag.handle == EHandle::PlosiveRelease)
             {
+                const int32 latestRelease = gesture->drivesMouthBlend
+                    ? FMath::Min(gesture->boundaryFrame, gesture->settleFrame) : gesture->settleFrame;
                 timing.releaseOffset = FMath::Clamp(gesture->releaseFrame + delta, gesture->pressureStartFrame,
-                    FMath::Min(gesture->boundaryFrame, gesture->settleFrame)) - gesture->boundaryFrame;
+                    latestRelease) - gesture->boundaryFrame;
             }
             else
             {
@@ -2365,6 +2374,11 @@ private:
                         original.blendStartFrame + delta,
                         previous.startFrame,
                         transition.boundaryFrame);
+                    if (const int32 appliedDelta = transition.blendStartFrame - original.blendStartFrame;
+                        appliedDelta != 0)
+                    {
+                        preservePlosiveSpacing(drag.visemeIndex, appliedDelta);
+                    }
                 }
                 else
                 {
@@ -3386,7 +3400,7 @@ void FFaceCorrectionTimelineExtension::openRulesForBlock(
         [
             SNew(STextBlock)
             .Text(FText::FromString(
-                TEXT("Duration, animation variant, L tongue, and BP release rules take effect when their conditions match. Uncheck a default rule here to turn it off for this block.")))
+                TEXT("Duration, animation variant, L tongue, and plosive release rules take effect when their conditions match. Uncheck a default rule here to turn it off for this block.")))
             .ColorAndOpacity(FSlateColor::UseSubduedForeground())
             .AutoWrapText(true)
         ]

@@ -370,6 +370,17 @@ TArray<double> FFaceCorrectionPreviewBuilder::getDurationScales(
     return scales;
 }
 
+int32 FFaceCorrectionPlosiveGesture::getReturnStartFrame() const
+{
+    const int32 availableFrames = settleFrame - releaseFrame;
+    if (!quickRelease || availableFrames < 2)
+    {
+        return releaseFrame;
+    }
+    const int32 holdFrames = FMath::Clamp(availableFrames - 3, 0, 2);
+    return releaseFrame + 1 + holdFrames;
+}
+
 float FFaceCorrectionPlosiveGesture::evaluateWeight(const double frame) const
 {
     if (frame < pressureStartFrame || frame > settleFrame)
@@ -381,11 +392,12 @@ float FFaceCorrectionPlosiveGesture::evaluateWeight(const double frame) const
         return FMath::SmoothStep(static_cast<double>(pressureStartFrame),
             static_cast<double>(releaseFrame), frame);
     }
-    if (frame == releaseFrame)
+    const int32 returnStartFrame = getReturnStartFrame();
+    if (frame <= returnStartFrame)
     {
         return 1.0f;
     }
-    return 1.0f - FMath::SmoothStep(static_cast<double>(releaseFrame),
+    return 1.0f - FMath::SmoothStep(static_cast<double>(returnStartFrame),
         static_cast<double>(settleFrame), frame);
 }
 
@@ -423,7 +435,8 @@ TArray<FFaceCorrectionPlosiveGesture> FFaceCorrectionPreviewBuilder::buildPlosiv
     {
         const FFaceCorrectionVisemeBlock& block = word.visemes[index];
         const FString phoneme = UFaceCorrectionConfig::normalizePhoneme(block.sourcePhoneme);
-        if (block.isNull(config.nullVisemeId) || (phoneme != TEXT("b") && phoneme != TEXT("p")))
+        const bool bilabialPlosive = phoneme == TEXT("b") || phoneme == TEXT("p");
+        if (block.isNull(config.nullVisemeId) || (!bilabialPlosive && phoneme != TEXT("t") && phoneme != TEXT("d")))
         {
             continue;
         }
@@ -443,12 +456,20 @@ TArray<FFaceCorrectionPlosiveGesture> FFaceCorrectionPreviewBuilder::buildPlosiv
         FFaceCorrectionPlosiveGesture& gesture = gestures.AddDefaulted_GetRef();
         gesture.visemeIndex = index;
         gesture.definition = definition;
+        gesture.drivesMouthBlend = bilabialPlosive;
+        gesture.quickRelease = definition->plosiveReleaseCurve == EFaceCorrectionPlosiveReleaseCurve::QuickRelease ||
+            (definition->plosiveReleaseCurve == EFaceCorrectionPlosiveReleaseCurve::Automatic && !bilabialPlosive);
         const FFaceCorrectionVisemeTransition* outgoing = word.transitions.IsValidIndex(index)
             ? &word.transitions[index] : nullptr;
         const FFaceCorrectionPlosiveTiming& timing = block.plosiveTiming;
         gesture.boundaryFrame = outgoing ? outgoing->boundaryFrame : block.endFrame + 1;
-        gesture.releaseFrame = FMath::Clamp(gesture.boundaryFrame + timing.releaseOffset,
-            block.startFrame, FMath::Min(gesture.boundaryFrame, word.blendEndFrame));
+        const int32 latestRelease = bilabialPlosive
+            ? FMath::Min(gesture.boundaryFrame, word.blendEndFrame) : word.blendEndFrame;
+        const int32 blendPeakEnd = outgoing ? outgoing->blendStartFrame : word.endFrame;
+        const int32 defaultRelease = bilabialPlosive ? gesture.boundaryFrame : blendPeakEnd;
+        const int32 release = timing.releaseOffset == FFaceCorrectionPlosiveTiming::automaticOffset
+            ? defaultRelease : gesture.boundaryFrame + timing.releaseOffset;
+        gesture.releaseFrame = FMath::Clamp(release, block.startFrame, latestRelease);
         const int32 pressureStart = timing.pressureStartOffset == FFaceCorrectionPlosiveTiming::automaticOffset
             ? block.startFrame + (block.endFrame - block.startFrame) / 2
             : gesture.boundaryFrame + timing.pressureStartOffset;
@@ -484,7 +505,7 @@ void FFaceCorrectionPreviewBuilder::applyPlosiveBlendTiming(
 {
     for (const FFaceCorrectionPlosiveGesture& gesture : gestures)
     {
-        if (word.transitions.IsValidIndex(gesture.visemeIndex))
+        if (gesture.drivesMouthBlend && word.transitions.IsValidIndex(gesture.visemeIndex))
         {
             word.transitions[gesture.visemeIndex].blendStartFrame = gesture.releaseFrame;
         }

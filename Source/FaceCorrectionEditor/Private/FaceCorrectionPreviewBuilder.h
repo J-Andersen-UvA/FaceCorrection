@@ -16,8 +16,11 @@ struct FFaceCorrectionPlosiveGesture
     int32 pressureStartFrame = 0;
     int32 releaseFrame = 0;
     int32 settleFrame = 0;
+    bool drivesMouthBlend = false;
+    bool quickRelease = false;
     const FFaceCorrectionVisemeDefinition* definition = nullptr;
 
+    int32 getReturnStartFrame() const;
     float evaluateWeight(double frame) const;
     float applyToCurve(FName curve, double frame, float baseValue) const;
 };

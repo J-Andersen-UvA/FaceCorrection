@@ -80,7 +80,7 @@ struct FACECORRECTION_API FFaceCorrectionPlosiveTiming
     int32 pressureStartOffset = automaticOffset;
 
     UPROPERTY()
-    int32 releaseOffset = 0;
+    int32 releaseOffset = automaticOffset;
 
     UPROPERTY()
     int32 settleOffset = automaticOffset;

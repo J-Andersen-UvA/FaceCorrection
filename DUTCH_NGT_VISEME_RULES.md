@@ -134,6 +134,12 @@ When the source phoneme is `/t/` or `/d/`, we add a visible plosive ending. They
 /n/      → tdn pose without the plosive release
 ```
 
+Set **Plosive Pressure Targets** and **Plosive Release Targets** on **Visemes → tdn** and include their channels in **Apply To Blendshapes**. The **TD release** rule is enabled by default for `/t/` and `/d/` in the bundled ruleset. It uses the same three diamonds as **BP release**. By default, TD Release sits at the end of the pose’s peak, when the outgoing blend starts. Settle sits at the end of that blend. A final `tdn` plosive uses the start and end of the word blend-out.
+
+For `tdn`, the Release diamond moves the tongue gesture independently of the mouth crossfade. Drag the mouth blend’s start triangle to move all three tongue diamonds with it. The upper block boundary also carries the gesture with the block.
+
+The **Plosive Release Curve** setting on each viseme defaults to **Automatic**. For `/t/` and `/d/`, it uses **Quick Release**, which reaches the release target one frame after Release, holds briefly if there is room, then eases back into the underlying pose by Settle. Select **Smooth** to compare the original fade. For `/b/` and `/p/`, Automatic uses Smooth.
+
 ### Rule 11: Replace `/t/` after `/s/` with `NULL`
 
 When `/s/` is followed by `/t/`, we replace `/t/` with `NULL`. In other words:

@@ -8,6 +8,14 @@
 class UAnimSequence;
 class UFaceCorrectionRuleSet;
 
+UENUM(BlueprintType)
+enum class EFaceCorrectionPlosiveReleaseCurve : uint8
+{
+    Automatic,
+    Smooth,
+    QuickRelease
+};
+
 USTRUCT(BlueprintType)
 struct FACECORRECTION_API FFaceCorrectionVisemeDefinition
 {
@@ -27,12 +35,16 @@ struct FACECORRECTION_API FFaceCorrectionVisemeDefinition
     TMap<FName, float> lTongueTargets;
 
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mouth Correction",
-        meta = (ToolTip = "Blendshape targets for the pressure behind sealed lips. Include these channels in Apply To Blendshapes."))
+        meta = (ToolTip = "Blendshape targets for the buildup before a plosive releases. Include these channels in Apply To Blendshapes."))
     TMap<FName, float> plosivePressureTargets;
 
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mouth Correction",
-        meta = (ToolTip = "Blendshape targets for the lip movement just after a plosive releases. Include these channels in Apply To Blendshapes."))
+        meta = (ToolTip = "Blendshape targets for the movement just after a plosive releases. Include these channels in Apply To Blendshapes."))
     TMap<FName, float> plosiveReleaseTargets;
+
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mouth Correction",
+        meta = (ToolTip = "Automatic uses Quick Release for T and D and Smooth for B and P. Quick Release briefly holds the release target before easing out."))
+    EFaceCorrectionPlosiveReleaseCurve plosiveReleaseCurve = EFaceCorrectionPlosiveReleaseCurve::Automatic;
 
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mouth Correction", meta = (ClampMin = "1"))
     int32 defaultDurationFrames = 4;
